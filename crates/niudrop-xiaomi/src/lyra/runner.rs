@@ -89,6 +89,18 @@ fn scan(local: Ipv4Addr, prefix: u8, seen: mpsc::Sender<Seen>) -> Result<()> {
     mdns.shutdown()?;
     Ok(())
 }
+/// 检测目录是否可写：直接以 FILE_ADD_FILE 打开目录句柄，不创建任何探测文件。
+fn dir_writable(dir: &std::path::Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_ADD_FILE: u32 = 0x0002;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    std::fs::OpenOptions::new()
+        .access_mode(FILE_ADD_FILE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(dir)
+        .is_ok()
+}
+
 /// 账号数据目录：与主程序一致，优先用安装目录下的 `data`，不可写时退回 `%LOCALAPPDATA%\NiuDrop`
 fn data_dir() -> Result<PathBuf> {
     if let Some(dir) = std::env::current_exe()
@@ -96,37 +108,62 @@ fn data_dir() -> Result<PathBuf> {
         .and_then(|p| p.parent().map(|d| d.to_path_buf()))
     {
         let data = dir.join("data");
-        if std::fs::create_dir_all(&data).is_ok() {
-            let probe = data.join(".write-test");
-            if std::fs::write(&probe, b"1").is_ok() {
-                let _ = std::fs::remove_file(&probe);
-                return Ok(data);
-            }
+        if std::fs::create_dir_all(&data).is_ok() && dir_writable(&data) {
+            return Ok(data);
         }
     }
     Ok(PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA missing")?).join("NiuDrop"))
 }
 
-fn load(rx: bool) -> Result<Account> {
+fn load(_rx: bool) -> Result<Account> {
     let root = data_dir()?;
-    if rx && root.join("xiaomi-account-receive/device.json").is_file() {
-        let a = Account::load(root.join("xiaomi-account-receive"))?;
-        ensure(a.kind == 21, "invalid receiver identity")?;
-        return Ok(a);
-    }
+    // Use the same PC identity (DeviceType=4) for sending and receiving.
+    // HyperOS 2 MiShare filters incoming Lyra devices by device type; the old
+    // receiver identity used DeviceType=21, which is not in that filter, so
+    // the phone ignored the PC and never listed it as a send target.
     let a = Account::load(root.join("xiaomi-account"))?;
-    ensure(!rx || a.kind == 21, "register receive identity first")?;
+    ensure(a.kind == 4, "invalid PC identity")?;
     Ok(a)
 }
 const SETUP: Duration = Duration::from_secs(55);
 async fn transmit(job: Job, endpoint: SocketAddrV4, paths: Vec<PathBuf>) -> Result<&'static str> {
-    let mut s = timeout(
+    dlog(format!("transmit {endpoint} paths={}", paths.len()));
+    let mut s = match timeout(
         SETUP,
         Session::connect(load(false)?, job.local, endpoint, &job.name, false),
     )
-    .await??;
-    let media = timeout(SETUP, s.outbound()).await??;
-    tokio::select! {r=job.send(media,paths)=>r,r=s.maintain()=>{r?;Err("Lyra ended".into())}}
+    .await
+    {
+        Ok(Ok(s)) => {
+            dlog("connect ok");
+            s
+        }
+        Ok(Err(e)) => {
+            dlog(format!("connect err: {e}"));
+            return Err(e);
+        }
+        Err(_) => {
+            dlog("connect timeout");
+            return Err("Lyra 连接超时".into());
+        }
+    };
+    let media = match timeout(SETUP, s.outbound()).await {
+        Ok(Ok(m)) => {
+            dlog("outbound ok");
+            m
+        }
+        Ok(Err(e)) => {
+            dlog(format!("outbound err: {e}"));
+            return Err(e);
+        }
+        Err(_) => {
+            dlog("outbound timeout");
+            return Err("等待手机确认超时".into());
+        }
+    };
+    let r = tokio::select! {r=job.send(media,paths)=>r,r=s.maintain()=>{r?;Err("Lyra ended".into())}};
+    dlog(format!("send done: {:?}", r.as_ref().map(|s| *s).map_err(|e| e.to_string())));
+    r
 }
 async fn listen(
     job: &Job,
@@ -134,16 +171,38 @@ async fn listen(
     account: Account,
     name: String,
     answer: watch::Receiver<Option<bool>>,
+    control: watch::Sender<Option<bool>>,
 ) -> Result<()> {
+    dlog(format!("listen start {ep}"));
     let mut s = timeout(SETUP, Session::connect(account, job.local, ep, &name, true)).await??;
-    let media = s.inbound().await?;
-    emit(json!({"event":"busy","id":job.id,"on":true}));
-    let result = tokio::select! {r=job.receive(media,answer)=>r,r=s.maintain()=>r.and_then(|_|Err("Lyra closed".into()))};
-    match result {
-        Ok(names) => emit(json!({"event":"stored","id":job.id,"folder":job.folder,"names":names})),
-        Err(e) => emit(json!({"event":"lost","id":job.id,"reason":e.to_string()})),
+    let mut first = true;
+    loop {
+        if !first {
+            control.send_if_modified(|state| {
+                if state.is_some() {
+                    *state = None;
+                    true
+                } else {
+                    false
+                }
+            });
+        }
+        first = false;
+        let media = s.inbound().await?;
+        emit(json!({"event":"busy","id":job.id,"on":true}));
+        let result = tokio::select! {r=job.receive(media,answer.clone())=>r,r=s.maintain()=>r.and_then(|_|Err("Lyra closed".into()))};
+        match result {
+            Ok(names) => {
+                emit(json!({"event":"stored","id":job.id,"folder":job.folder,"names":names}));
+                emit(json!({"event":"busy","id":job.id,"on":false}));
+                // 保持同一条物理会话，手机传完后不会因关连接超时而离线
+            }
+            Err(e) => {
+                emit(json!({"event":"lost","id":job.id,"reason":e.to_string()}));
+                return Ok(());
+            }
+        }
     }
-    Ok(())
 }
 struct Peer {
     ep: SocketAddrV4,
@@ -170,6 +229,9 @@ struct Pending {
 }
 pub async fn run(opts: LaunchOptions) -> Result<()> {
     let local: Ipv4Addr = opts.address.parse()?;
+    if let Ok(account) = load(true) {
+        ble::advertise(account.short().to_owned(), opts.device_name.clone());
+    }
     let (seen, mut updates) = mpsc::channel(64);
     let prefix = opts.prefix;
     std::thread::spawn(move || {
@@ -196,9 +258,11 @@ pub async fn run(opts: LaunchOptions) -> Result<()> {
     let mut jobs = HashMap::<String, Pending>::new();
     let mut tasks = JoinSet::<(String, String)>::new();
     let mut tick = tokio::time::interval(Duration::from_secs(5));
+    let mut sending = 0usize;
     loop {
         tokio::select! {
            Some((ep,name))=updates.recv()=>{
+               dlog(format!("mdns peer {ep} {name}"));
                let id=format!("mlx:{ep}");
                if peers.len()>=64&&!peers.contains_key(&id){continue}
                emit(json!({"event":"peer","protocol":"xiaomi-lyra","id":id,"name":name,"model":"Xiaomi HyperOS","address":ep.ip()}));
@@ -207,7 +271,10 @@ pub async fn run(opts: LaunchOptions) -> Result<()> {
            },
            Some(task)=tasks.join_next()=>{
                let (id,peer)=task?;jobs.remove(&id);
-               if let Some(p)=peers.get_mut(&peer){
+               if peer.is_empty() {
+                   // 发送任务结束：恢复后台接收会话
+                   sending = sending.saturating_sub(1);
+               } else if let Some(p)=peers.get_mut(&peer){
                    // A phone that let us in can send again at once; one that refused gets a pause.
                    let pause=if p.began.elapsed()>Duration::from_secs(10){0}else{15};
                    p.waiting=false;p.retry=Instant::now()+Duration::from_secs(pause)
@@ -219,17 +286,20 @@ pub async fn run(opts: LaunchOptions) -> Result<()> {
                    p.seen.is_some() || p.waiting
                });
                for (peer,p) in &mut peers{
+                   if sending>0 { break; }
+                   if peer.is_empty() { break; }
+                   if std::env::var_os("NIU_XIAOMI_NO_LISTEN").is_some() { break; }
                    if p.waiting||p.retry>Instant::now()||tasks.len()>=12{continue}
                    let Ok(account)=load(true) else{break};
                    p.waiting=true;p.began=Instant::now();
                    let id=format!("xlyra:{}",uuid::Uuid::new_v4());
                    let job=Job{id:id.clone(),local,peer:*p.ep.ip(),name:p.name.clone(),folder:opts.save_folder.clone().into()};
                    let (answer,decision)=watch::channel(None);let (cancel,mut stop)=watch::channel(false);
-                   jobs.insert(id.clone(),Pending{answer,cancel});
+                   jobs.insert(id.clone(),Pending{answer:answer.clone(),cancel});
                    let ep=p.ep;let name=opts.device_name.clone();let peer=peer.clone();
                    tasks.spawn(async move{
                        tokio::select!{
-                           r=listen(&job,ep,account,name,decision)=>if let Err(e)=r{eprintln!("Lyra receiver {ep}: {e}")},
+                           r=listen(&job,ep,account,name,decision,answer)=>if let Err(e)=r{dlog(format!("Lyra receiver {ep}: {e}"))},
                            _=stop.changed()=>emit(json!({"event":"lost","id":id,"reason":"cancelled"}))
                        }
                        emit(json!({"event":"busy","id":id,"on":false}));
@@ -252,6 +322,16 @@ pub async fn run(opts: LaunchOptions) -> Result<()> {
                        };
                        let ep=p.ep;let job=Job{id:id.clone(),local,peer:*ep.ip(),name:opts.device_name.clone(),folder:PathBuf::new()};
                        let (cancel,mut stop)=watch::channel(false);
+                       // The phone keeps one Lyra physical session per device;
+                       // drop the idle receive session before sending so the
+                       // phone does not leave it dangling, and let it reconnect
+                       // right after the transfer completes.
+                       for (job_id, pending) in &jobs {
+                           if job_id.starts_with("xlyra:") {
+                               let _ = pending.cancel.send(true);
+                           }
+                       }
+                       sending += 1;
                        jobs.insert(id.clone(),Pending{cancel,answer:watch::channel(None).0});
                        tasks.spawn(async move{
                            emit(json!({"event":"send","id":id,"state":"asking"}));

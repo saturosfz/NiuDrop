@@ -3201,7 +3201,7 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
 name = "niudrop"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -3236,6 +3236,14 @@ dependencies = [
  "tokio",
  "uuid",
  "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "niudrop-installer"
+version = "0.2.6"
+dependencies = [
+ "flate2",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -3280,6 +3288,8 @@ dependencies = [
  "tempfile",
  "tokio",
  "uuid",
+ "windows 0.62.2",
+ "windows-future 0.3.2",
  "x509-parser",
 ]
 

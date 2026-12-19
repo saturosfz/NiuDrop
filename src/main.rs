@@ -196,6 +196,18 @@ fn config_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// 检测目录是否可写：直接以 FILE_ADD_FILE 打开目录句柄，不创建任何探测文件。
+fn dir_writable(dir: &std::path::Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_ADD_FILE: u32 = 0x0002;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    std::fs::OpenOptions::new()
+        .access_mode(FILE_ADD_FILE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(dir)
+        .is_ok()
+}
+
 /// 程序数据目录：优先放安装目录下的 `data`（不写 C 盘用户目录）；
 /// 安装目录不可写时（例如 Program Files 受 UAC 限制）再退回 `%LOCALAPPDATA%\NiuDrop`。
 pub fn data_dir() -> PathBuf {
@@ -204,12 +216,8 @@ pub fn data_dir() -> PathBuf {
         .and_then(|p| p.parent().map(|d| d.to_path_buf()))
     {
         let data = dir.join("data");
-        if std::fs::create_dir_all(&data).is_ok() {
-            let probe = data.join(".write-test");
-            if std::fs::write(&probe, b"1").is_ok() {
-                let _ = std::fs::remove_file(&probe);
-                return data;
-            }
+        if std::fs::create_dir_all(&data).is_ok() && dir_writable(&data) {
+            return data;
         }
     }
     std::env::var_os("LOCALAPPDATA")
@@ -251,8 +259,56 @@ fn copy_dir_all(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result
     Ok(())
 }
 
+fn settings_path() -> PathBuf {
+    data_dir().join("settings.json")
+}
+
+/// 判断一个 JSON 文件是不是 NiuDrop 主程序的配置（旧版遗留的 data/settings.json 是别的程序/旧引擎的 PascalCase 配置）。
+fn is_niudrop_settings(p: &std::path::Path) -> bool {
+    std::fs::read_to_string(p)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .map(|v| {
+            v.get("device_name").is_some()
+                || v.get("device_icon").is_some()
+                || v.get("folder").is_some()
+        })
+        .unwrap_or(false)
+}
+
+/// 把旧位置（程序根目录）的 settings.json 迁移到 data 目录；不删除不相关的旧文件，改名备份。
+fn migrate_settings_to_data() {
+    let Some(exe) = std::env::current_exe().ok() else {
+        return;
+    };
+    let Some(root) = exe.parent() else {
+        return;
+    };
+    let legacy = root.join("settings.json");
+    let target = settings_path();
+    if legacy == target || !legacy.is_file() || !is_niudrop_settings(&legacy) {
+        return;
+    }
+    if let Some(parent) = target.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if target.is_file() && !is_niudrop_settings(&target) {
+        let backup = target.with_file_name("settings.legacy.json");
+        let _ = std::fs::rename(&target, &backup);
+    }
+    if target.is_file() {
+        // data 目录里已有 NiuDrop 配置，根目录旧文件让位即可。
+        let _ = std::fs::remove_file(&legacy);
+    } else if std::fs::rename(&legacy, &target).is_err() {
+        if std::fs::copy(&legacy, &target).is_ok() {
+            let _ = std::fs::remove_file(&legacy);
+        }
+    }
+}
+
 fn load_settings() -> Settings {
-    let p = config_dir().join("settings.json");
+    migrate_settings_to_data();
+    let p = settings_path();
     let mut s = std::fs::read_to_string(p)
         .ok()
         .and_then(|text| serde_json::from_str::<Settings>(&text).ok())
@@ -270,7 +326,7 @@ fn load_settings() -> Settings {
 }
 
 fn save_settings(s: &Settings) {
-    let dir = config_dir();
+    let dir = data_dir();
     let _ = std::fs::create_dir_all(&dir);
     if let Ok(text) = serde_json::to_string_pretty(s) {
         let _ = std::fs::write(dir.join("settings.json"), text);

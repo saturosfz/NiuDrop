@@ -49,6 +49,18 @@
 - 华为分享依赖局域网 UDP 5684 与 TCP 38791
 - 小米互传基于 mDNS / Lyra 协议
 
+## 便携版用法
+
+便携版压缩包解压后得到 `NiuDrop` 文件夹，内含 `NiuDrop.exe`、`XiaoMiShare.exe`、`HuaweiShare.exe` 和 `AddFirewallRule.exe`，无需安装：
+
+1. 将整个 `NiuDrop` 文件夹解压到**固定且可写**的位置（例如 `D:\Tools\NiuDrop-Portable`），不要在压缩包里直接运行。
+2. 首次使用先双击 `AddFirewallRule.exe`，在 Windows UAC 提示中点“是”，工具会为当前文件夹里的三个程序添加防火墙入站允许规则，成功后弹窗提示（规则名以 `NiuDrop Portable` 开头，不会覆盖安装版规则）。
+3. 双击 `NiuDrop.exe` 启动。配置、账号信息、接收记录等全部保存在 `NiuDrop\data\` 目录；程序不写注册表，也不需要卸载程序，不用时直接删除整个文件夹即可。
+4. 如果以后移动了 `NiuDrop` 文件夹，需要在新位置重新运行一次 `AddFirewallRule.exe`，让防火墙规则指向新路径。
+5. 不再使用便携版时，可在命令行运行 `AddFirewallRule.exe --remove` 删除已添加的便携版防火墙规则（会请求管理员权限）。
+
+> 提示：防火墙规则引用的是程序绝对路径；没有运行过 `AddFirewallRule.exe` 时，首次启动可能弹出系统防火墙提示，请允许私有网络访问，否则华为分享/小米互传可能发现或接收失败。
+
 ## 下载
 https://niustark.lanzoue.com/b00b64pdwd  
 密码:9527

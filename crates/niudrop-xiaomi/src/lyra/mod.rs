@@ -52,7 +52,26 @@ fn sha(s: impl AsRef<[u8]>) -> String {
 fn emit(v: Value) {
     println!("{v}")
 }
+/// 临时诊断日志：写到安装目录 data/mi-debug.log
+pub(crate) fn dlog(msg: impl AsRef<str>) {
+    use std::io::Write;
+    let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("data")))
+    else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("mi-debug.log"))
+    {
+        let _ = writeln!(f, "{} {}", now(), msg.as_ref());
+    }
+}
 mod auth;
+mod ble;
 mod link;
 use auth::{open, seal, Account};
 use link::Link;

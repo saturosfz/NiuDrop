@@ -129,27 +129,15 @@ pub(crate) fn wav_bytes() -> Vec<u8> {
     out
 }
 
-/// 播放提示音：把生成的 WAV 写到数据目录并异步播放（不阻塞界面）
+/// 播放提示音：直接用内存中的 WAV 播放，不落盘、不阻塞界面
 pub(crate) fn play() {
-    let wav = wav_bytes();
-    let path = crate::data_dir().join("done.wav");
-    let need_write = match std::fs::read(&path) {
-        Ok(b) => b != wav,
-        Err(_) => true,
-    };
-    if need_write && std::fs::write(&path, &wav).is_err() {
-        return;
-    }
-    let wide: Vec<u16> = path
-        .to_string_lossy()
-        .encode_utf16()
-        .chain(std::iter::once(0))
-        .collect();
-    unsafe {
+    static WAV: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    let wav: &'static [u8] = WAV.get_or_init(wav_bytes);
+    std::thread::spawn(move || unsafe {
         windows_sys::Win32::Media::Audio::PlaySoundW(
-            wide.as_ptr(),
+            wav.as_ptr() as *const u16,
             std::ptr::null_mut(),
-            0x0001 | 0x0002 | 0x20000, // SND_ASYNC | SND_NODEFAULT | SND_FILENAME
+            0x0002 | 0x0004, // SND_NODEFAULT | SND_MEMORY
         );
-    }
+    });
 }

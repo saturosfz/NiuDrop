@@ -28,6 +28,29 @@ fn emit(event: &str, mut data: Value) {
     data["protocol"] = "huawei".into();
     println!("{data}");
 }
+/// 临时诊断日志：写到安装目录 data/hw-debug.log
+fn hlog(msg: impl AsRef<str>) {
+    use std::io::Write;
+    let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("data")))
+    else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("hw-debug.log"))
+    {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let _ = writeln!(f, "{ms} {}", msg.as_ref());
+    }
+}
 struct Host {
     me: Identity,
     name: String,
@@ -281,8 +304,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             });
             replies.clear();
             if looking||visible{
-                let data=host.advert(looking);
-                for ip in [net.broadcast(),MULTICAST]{if let Err(e)=udp.send_to(&data,(ip,PORT)).await{eprintln!("discovery: {e}")}}
+                // 同时发出两种广播：looking=true 用于搜设备；visible=true 用 mode 10 让手机/平板主动把本机列进“华为分享”列表
+                if visible {
+                    let data=host.advert(false);
+                    for ip in [net.broadcast(),MULTICAST]{if let Err(e)=udp.send_to(&data,(ip,PORT)).await{eprintln!("discovery: {e}")}}
+                    hlog(format!("advert visible -> {} : {}", net.broadcast(), String::from_utf8_lossy(&data[data.len().saturating_sub(300)..])));
+                }
+                if looking {
+                    let data=host.advert(true);
+                    for ip in [net.broadcast(),MULTICAST]{if let Err(e)=udp.send_to(&data,(ip,PORT)).await{eprintln!("discovery: {e}")}}
+                    hlog(format!("advert looking -> {} : {}", net.broadcast(), String::from_utf8_lossy(&data[data.len().saturating_sub(300)..])));
+                }
             }
         }
         incoming=listener.accept()=>{
@@ -302,7 +334,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let SocketAddr::V4(src)=src else{continue};
             if !visible&&!looking{continue;}
             let ip=*src.ip();
-            let Ok(ad)=discovery::parse(&buf[..n],ip,&net) else{continue;};
+            let parsed = discovery::parse(&buf[..n],ip,&net);
+            match &parsed {
+                Ok(ad) => hlog(format!("udp {ip}:{} len={n} ok id={} port={} name={}", src.port(), ad.peer.id, ad.peer.port, ad.peer.name)),
+                Err(e) => hlog(format!("udp {ip}:{} len={n} err={e} raw={}", src.port(), String::from_utf8_lossy(&buf[..n.min(2000)]))),
+            }
+            let Ok(ad)=parsed else{continue;};
             if let Some(token)=ad.confirm{let _=udp.send_to(&discovery::acknowledge(token),src).await;}
             if visible&&replies.len()<256&&replies.insert(ip,()).is_none(){
                 let _=udp.send_to(&host.advert(false),(ip,PORT)).await;

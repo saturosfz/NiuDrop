@@ -32,6 +32,8 @@ x509-parser = {version="0.18", features=["verify"]}
 mdns-sd = { version = "0.22", default-features = false }
 if-addrs = "0.15"
 tempfile.workspace=true
+windows = { version = "0.62", features = ["Devices_Bluetooth_Advertisement", "Devices_Bluetooth_GenericAttributeProfile", "Storage_Streams", "Foundation", "Foundation_Collections"] }
+windows-future = "0.3"
 [build-dependencies]
 prost-build="0.14"
 protoc-bin-vendored="3"

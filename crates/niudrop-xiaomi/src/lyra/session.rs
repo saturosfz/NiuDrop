@@ -12,7 +12,7 @@ struct Channel {
     key: Option<[u8; 32]>,
 }
 impl Channel {
-    fn decode(&self, f: &LogicalFrameMsg) -> Result<LogicalInner> {
+    fn decode_raw(&self, f: &LogicalFrameMsg) -> Result<LogicalInner> {
         ensure(
             f.encrypted() == self.key.is_some(),
             "unexpected Lyra encryption state",
@@ -21,7 +21,10 @@ impl Channel {
             Some(k) => open(k, f.body())?,
             None => f.body().to_vec(),
         };
-        let i = LogicalInner::decode(&raw[..])?;
+        Ok(LogicalInner::decode(&raw[..])?)
+    }
+    fn decode(&self, f: &LogicalFrameMsg) -> Result<LogicalInner> {
+        let i = self.decode_raw(f)?;
         ensure(i.close.is_none(), "peer closed logical channel")?;
         Ok(i)
     }
@@ -103,13 +106,31 @@ impl Session {
         rx: bool,
     ) -> Result<Self> {
         let primary = Link::connect(ip, peer).await?;
+        // HyperOS 2 MiShare asks PC channels for P2P (0x20) and rejects/breaks
+        // when the peer advertises only Wi-Fi LAN; advertise P2P first along
+        // with the LAN media so phone→PC uses the existing KCP link directly.
         let nonce = rand::random::<[u8; 32]>().to_vec();
         let cred = msg!(DeviceCredential,signature:account.sign(&nonce),nonce:nonce,certificate:account.cert.clone());
-        let mut device = msg!(NetworkDevice,name:name.into(),market_name:name.into(),device_type:account.kind,full_id:account.full.as_bytes().to_vec(),account_id:sha(&account.uid).into_bytes(),supported_medium:384,short_id:account.short().into(),lan_ip:ip.to_string().into_bytes(),lan_port:primary.port as u32,group:msg!(DeviceGroupOuter,version:1,group:msg!(DeviceGroupInner,kind:3,credential:cred)));
-        if rx {
-            device.services.push(msg!(DeviceService,app:"com.miui.mishare.connectivity".into(),name:"miLyraShare".into(),status:1))
-        }
-        let d = msg!(PhysicalDevice,short_id:account.short().as_bytes().to_vec(),version:1,account_id:device.account_id()[..4].to_vec(),device_type:account.kind,name:name.into(),supported_medium:128);
+        let mut device = msg!(NetworkDevice,name:name.into(),market_name:name.into(),device_type:account.kind,full_id:account.full.as_bytes().to_vec(),account_id:sha(&account.uid).into_bytes(),supported_medium:416,short_id:account.short().into(),lan_ip:ip.to_string().into_bytes(),lan_port:primary.port as u32,group:msg!(DeviceGroupOuter,version:1,group:msg!(DeviceGroupInner,kind:3,credential:cred)));
+        // 与官方电脑端一致，始终声明完整的互传能力，否则新版 HyperOS 会在文件请求阶段直接拒绝
+        let service = |app: &'static str, name: &'static str, data: Option<Vec<u8>>| {
+            let mut s = msg!(DeviceService, app: app.into(), name: name.into(), status: 1);
+            s.data = data;
+            s
+        };
+        device.services = vec![
+            service("com.xiaomi.mirror", "cast", Some(vec![1, 0, 0x40, 0x10])),
+            service("com.miui.mishare.connectivity", "miLyraShare", None),
+            service("pcmanager", "miLyraShare", None),
+            service("pcmanager", "miLyraShareTransfer", None),
+            service("pcmanager", "miShareBasic", None),
+            service("com.milink.service", "NotificationTrans", None),
+            service("com.milink.service", "publicMetadataVersion", Some(vec![0, 0])),
+            service("com.milink.service", "cameraP2P", None),
+            service("com.milink.service", "miHandoff", None),
+        ];
+        let _ = rx;
+        let d = msg!(PhysicalDevice,short_id:account.short().as_bytes().to_vec(),version:1,account_id:device.account_id()[..4].to_vec(),device_type:account.kind,name:name.into(),supported_medium:32);
         let mut s = Self {
             primary,
             account: Arc::new(account),
@@ -120,19 +141,52 @@ impl Session {
             ip,
             peer: *peer.ip(),
         };
-        s.physical(msg!(PhysicalFrameInner,id:1,kind:1,sync_request:msg!(PhysicalSync,timestamp:now(),device:d,medium:128,medium_dup:128))).await?;
+        s.physical(msg!(PhysicalFrameInner,id:1,kind:1,sync_request:msg!(PhysicalSync,timestamp:now(),device:d,medium:32,medium_dup:32))).await?;
+        dlog("physical sync sent");
         let (_, b) = s.next(1).await?;
         let other = PhysicalFrameInner::decode(&b[..])?
             .sync_reply
             .and_then(|r| r.device)
             .ok_or("missing device")?;
+        dlog(format!("physical reply ok type={}", other.device_type()));
         s.peer_id =
             std::str::from_utf8(other.short_id().get(..8).ok_or("short device id")?)?.into();
         s.peer_type = other.device_type();
         s.network = s.join(NET, 1).await?;
+        dlog("network join ok");
         s.net_send(4,s.network.remote as u8,msg!(NetworkingEnvelope,kind:1,sync:msg!(NetworkingSyncBody,version:1,device:s.device.clone()))).await?;
         let (_, reply) = s.next(4).await?;
         let reply = NetworkingReplyBody::decode(&reply[..])?;
+        dlog(format!("networking reply status={}", reply.status()));
+        if let Some(dev) = &reply.device {
+            let services: Vec<String> = dev
+                .services
+                .iter()
+                .map(|s| {
+                    let data = s.data();
+                    let hex = if data.is_empty() || data.len() > 32 {
+                        String::new()
+                    } else {
+                        format!(":hex={}", hex::encode(data))
+                    };
+                    format!(
+                        "{}:{}:status{}:data{}{}",
+                        s.app(),
+                        s.name(),
+                        s.status(),
+                        data.len(),
+                        hex
+                    )
+                })
+                .collect();
+            dlog(format!(
+                "peer device type={} model={} medium={} services=[{}]",
+                dev.device_type(),
+                dev.market_name(),
+                dev.supported_medium(),
+                services.join(",")
+            ));
+        }
         ensure(reply.status() == 0, "networking refused")?;
         Ok(s)
     }
@@ -161,8 +215,24 @@ impl Session {
     }
     // Keep servicing the physical heartbeat and networking requests during file I/O.
     async fn next(&mut self, want: u8) -> Result<(u8, Vec<u8>)> {
+        let mut hb = tokio::time::interval(Duration::from_secs(10));
+        hb.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        hb.tick().await;
         loop {
-            let p = timeout(Duration::from_secs(150), self.primary.recv()).await??;
+            let got = tokio::select! {
+                r = self.primary.recv() => Some(r),
+                _ = hb.tick() => None,
+                _ = tokio::time::sleep(Duration::from_secs(35)) => return Err("Lyra peer silent".into()),
+            };
+            let p = match got {
+                Some(r) => r?,
+                None => {
+                    // Phone drops idle connections after ~5 min without inbound
+                    // heartbeats, so keep the physical session warm.
+                    self.physical(msg!(PhysicalFrameInner,id:0,kind:5,heartbeat:msg!(PhysicalHeartbeat,uptime_ms:now(),status:0))).await?;
+                    continue;
+                }
+            };
             ensure(
                 p.len() >= 4
                     && p[1] & 15 >= 4
@@ -198,7 +268,14 @@ impl Session {
                         continue;
                     }
                 }
-                if kind == 5 && want == 5 {
+                if want == 5 && kind == 4 {
+                    // On mesh kind 4 the slot byte is followed directly by
+                    // the ciphertext (there is no leading flag byte).
+                    let mut v = vec![1];
+                    v.extend_from_slice(&b[1..]);
+                    return Ok((b[0], v));
+                }
+                if want == 5 && kind == 5 {
                     return Ok((b[0], b[1..].to_vec()));
                 }
             } else if kind == 2 && want == 2 {
@@ -216,14 +293,18 @@ impl Session {
             .and_then(|e| e.frame)
             .ok_or("missing logical frame")?)
     }
-    async fn read(&mut self, c: &mut Channel, server: bool) -> Result<LogicalInner> {
+    async fn read(&mut self, c: &mut Channel, _server: bool) -> Result<LogicalInner> {
         loop {
             let f = self.frame().await?;
             if f.full() != c.full {
                 continue;
             }
             c.peer = f.local();
-            c.remote = if server { f.local() } else { f.remote() };
+            // The peer's logical id is always carried in its frame's `local`
+            // field; `remote` echoes our own id. Using `remote` here made our
+            // subsequent frames point at ourselves whenever the two ids
+            // differed (HyperOS 2 assigns its server-side ids starting at 1).
+            c.remote = f.local();
             return c.decode(&f);
         }
     }
@@ -254,38 +335,70 @@ impl Session {
             ..Default::default()
         };
         self.write(&c, sync(&self.account, service, false)).await?;
+        dlog(format!("{service} sync sent"));
         ensure(
             self.read(&mut c, false).await?.kind() == 5,
             "logical sync refused",
         )?;
+        dlog(format!(
+            "logical sync ok local={} peer={} remote={} full={:08x}",
+            c.local, c.peer, c.remote, c.full
+        ));
         let id = self.peer_id.clone();
         let account = self.account.clone();
         let mut auth = auth::Handshake::new(&account, self.peer_type, &id)?;
         self.write(&c, exchange(auth.hello())).await?;
+        dlog("auth hello sent");
         let finish = auth.client_finish(&self.auth_in(&mut c, false).await?)?;
         self.write(&c, exchange(finish)).await?;
         c.key = Some(auth.confirm(&self.auth_in(&mut c, false).await?)?);
-        let data = if service == NET {
-            vec![]
+        dlog("auth ok");
+        // `medium: 128` (Wi-Fi LAN) is required by HyperOS 2: leaving it and
+        // the field unset makes MiShare reject the channel as medium type 256.
+        let (data, trust) = if service == NET {
+            (vec![], 16)
         } else {
-            user(express::initial())
+            (user(express::initial()), 48)
         };
-        self.write(&c,msg!(LogicalInner,kind:1,service_request:msg!(ServiceRequest,version:1,service:service.into(),user_data:data,trust:if service==NET{16}else{48},timeout_ms:30000,flag:1))).await?;
-        ensure(
-            self.read(&mut c, false)
-                .await?
-                .service_response
-                .is_some_and(|r| r.status() == 0),
-            "service declined",
-        )?;
+        dlog(format!("{service} request trust={trust} data={} bytes", data.len()));
+        self.write(&c,msg!(LogicalInner,kind:1,service_request:msg!(ServiceRequest,version:1,service:service.into(),user_data:data,trust:trust,timeout_ms:30000,medium:128,flag:1))).await?;
+        let response = self
+            .read(&mut c, false)
+            .await?
+            .service_response
+            .ok_or("service refused")?;
+        if response.status() != 0 {
+            let data = response.user_data();
+            let text = String::from_utf8_lossy(data)
+                .chars()
+                .filter(|c| !c.is_control() || *c == ' ')
+                .take(400)
+                .collect::<String>();
+            let hex = if data.len() <= 256 {
+                hex::encode(data)
+            } else {
+                hex::encode(&data[..256])
+            };
+            dlog(format!(
+                "{service} declined status={} user_data={} bytes text={text} hex={hex}",
+                response.status(),
+                data.len()
+            ));
+            return Err("service declined".into());
+        }
+        dlog("service accepted");
         self.write(&c, msg!(LogicalInner,kind:3,ack:LogicalAck::default()))
             .await?;
         Ok(c)
     }
     async fn accept_channel(&mut self) -> Result<Channel> {
+        dlog("accept_channel: waiting for phone sync");
         let (c, service) = loop {
             let f = self.frame().await?;
             if f.encrypted() {
+                // Phone closes the finished SHARE logical channel with an
+                // encrypted LOGI disconnect on the same physical session;
+                // skip it so the session stays usable for the next transfer.
                 continue;
             }
             let c = Channel {
@@ -295,24 +408,76 @@ impl Session {
                 full: f.full(),
                 key: None,
             };
-            if let Some(s) = c.decode(&f)?.sync {
-                if matches!(s.service(), SHARE | "pcmanager:miLyraShareTransfer") {
-                    break (c, s.service().to_owned());
+            let i = c.decode_raw(&f)?;
+                if let Some(close) = &i.close {
+                    dlog(format!(
+                        "accept_channel: phone closed channel kind={} reason={} full={:08x}",
+                        i.kind(),
+                        close.reason(),
+                        c.full
+                    ));
+                    continue;
                 }
-            }
+                if let Some(s) = i.sync {
+                    dlog(format!(
+                        "accept_channel: sync service={} local={} remote={} full={:08x}",
+                        s.service(),
+                        c.local,
+                        c.remote,
+                        c.full
+                    ));
+                    if matches!(s.service(), SHARE | "pcmanager:miLyraShareTransfer") {
+                        break (c, s.service().to_owned());
+                    }
+                    // Other auxiliary services: decline explicitly instead of
+                    // silently ignoring the sync (which makes the phone drop the
+                    // whole physical connection after ~10s).
+                    match timeout(
+                        Duration::from_secs(8),
+                        self.decline_channel(c, s.service()),
+                    )
+                    .await
+                    {
+                        Ok(Ok(())) => {}
+                        Ok(Err(e)) => dlog(format!("accept_channel: decline {} failed: {e}", s.service())),
+                        Err(_) => dlog(format!("accept_channel: decline {} timed out", s.service())),
+                    }
+                }
         };
         timeout(Duration::from_secs(45), self.authenticate(c, service))
             .await
             .map_err(|_| "the phone did not finish signing in")?
     }
-    async fn authenticate(&mut self, mut c: Channel, service: String) -> Result<Channel> {
-        self.write(&c, sync(&self.account, &service, true)).await?;
+    async fn decline_channel(&mut self, mut c: Channel, service: &str) -> Result<()> {
+        self.write(&c, sync(&self.account, service, true)).await?;
         let id = self.peer_id.clone();
         let account = self.account.clone();
         let mut auth = auth::Handshake::new(&account, self.peer_type, &id)?;
         let response = auth.server_reply(&self.auth_in(&mut c, true).await?)?;
         self.write(&c, exchange(response)).await?;
+        let (response, key, _inline) = auth.server_finish(&self.auth_in(&mut c, true).await?)?;
+        self.write(&c, exchange(response)).await?;
+        c.key = Some(key);
+        let r = self.read(&mut c, true).await?;
+        let req = r.service_request.ok_or("no service request")?;
+        dlog(format!(
+            "accept_channel: declining {} ({} bytes)",
+            req.service(),
+            req.user_data().len()
+        ));
+        self.write(&c, msg!(LogicalInner,kind:2,service_response:msg!(ServiceResponse,status:1,user_data:vec![],version:1))).await
+    }
+    async fn authenticate(&mut self, mut c: Channel, service: String) -> Result<Channel> {
+        dlog("authenticate: sending sync reply");
+        self.write(&c, sync(&self.account, &service, true)).await?;
+        let id = self.peer_id.clone();
+        let account = self.account.clone();
+        let mut auth = auth::Handshake::new(&account, self.peer_type, &id)?;
+        let response = auth.server_reply(&self.auth_in(&mut c, true).await?)?;
+        dlog("authenticate: server_reply sent");
+        self.write(&c, exchange(response)).await?;
         let (response, key, inline) = auth.server_finish(&self.auth_in(&mut c, true).await?)?;
+        dlog(format!("authenticate: server_finish sent (inline {} bytes)", inline.len()));
         self.write(&c, exchange(response)).await?;
         c.key = Some(key);
         let r = if inline.is_empty() {
@@ -324,11 +489,13 @@ impl Session {
             r.service_request.is_some_and(|r| r.service() == service),
             "wrong service",
         )?;
+        dlog(format!("authenticate: service_request={service} -> status 0"));
         self.write(&c,msg!(LogicalInner,kind:2,service_response:msg!(ServiceResponse,status:0,user_data:user(vec![]),version:1))).await?;
         ensure(
             matches!(self.read(&mut c, true).await?.kind(), 2 | 3),
             "service not acknowledged",
         )?;
+        dlog("authenticate: acknowledged");
         Ok(c)
     }
     async fn control(&self, c: &Channel, kind: u8, v: impl Message) -> Result<()> {
@@ -336,9 +503,11 @@ impl Session {
         b.extend(u16::try_from(v.encoded_len() + 16)?.to_be_bytes());
         b.resize(16, 0);
         v.encode(&mut b)?;
-        let mut packet = vec![c.peer.try_into()?, 1];
+        let mut packet = vec![c.peer.try_into()?];
         packet.extend(seal(c.key()?, &b)?);
-        self.mesh(5, packet).await
+        // HyperOS 2 (Lyra 4.x) expects SDK control on the kind-4 payload
+        // channel; kind 5 is rejected there as an unknown data type.
+        self.mesh(4, packet).await
     }
     async fn sdk(&mut self, c: &Channel, kind: u8) -> Result<Vec<u8>> {
         loop {
@@ -352,7 +521,11 @@ impl Session {
         }
     }
     pub async fn outbound(&mut self) -> Result<express::Media> {
-        let c = self.join(SHARE, 2).await?;
+        // Use a logical id unlikely to collide with the small ids (2, 3, ...)
+        // HyperOS 2 phones allocate for their own client channels such as
+        // universalClipboard on the same physical connection.
+        let c = self.join(SHARE, 50).await?;
+        dlog("share channel joined");
         let id = random_id() as u64;
         let key = rand::random::<[u8; 32]>();
         self.control(
@@ -361,7 +534,9 @@ impl Session {
             msg!(PeerPortRequest,id:id,version:1,full:c.full as u64,key:key.to_vec()),
         )
         .await?;
+        dlog("peer port requested");
         let r = PeerPortResponse::decode(&self.sdk(&c, 3).await?[..])?;
+        dlog(format!("peer port reply port={}", r.port()));
         ensure(r.request_id() == id && r.port() != 0, "invalid peer port")?;
         let link =
             Link::connect(self.ip, SocketAddrV4::new(self.peer, r.port().try_into()?)).await?;
@@ -369,10 +544,12 @@ impl Session {
     }
     pub async fn inbound(&mut self) -> Result<express::Media> {
         let c = self.accept_channel().await?;
+        dlog("inbound: logical channel ready, waiting for media port request");
         let c = timeout(Duration::from_secs(30), self.sdk(&c, 2))
             .await
             .map_err(|_| "the phone did not ask for a media port")?
             .map(|request| (c, request))?;
+        dlog("inbound: got media port request");
         self.media(c).await
     }
     async fn media(&mut self, (c, request): (Channel, Vec<u8>)) -> Result<express::Media> {

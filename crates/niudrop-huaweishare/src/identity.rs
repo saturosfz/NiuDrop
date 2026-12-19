@@ -27,6 +27,18 @@ fn hmac(key: &[u8], data: &[u8]) -> [u8; 32] {
     mac.finalize().into_bytes().into()
 }
 
+/// 检测目录是否可写：直接以 FILE_ADD_FILE 打开目录句柄，不创建任何探测文件。
+fn dir_writable(dir: &std::path::Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_ADD_FILE: u32 = 0x0002;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    std::fs::OpenOptions::new()
+        .access_mode(FILE_ADD_FILE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(dir)
+        .is_ok()
+}
+
 /// 数据目录：与主程序一致，优先用安装目录下的 `data`，不可写时退回 `%LOCALAPPDATA%\NiuDrop`
 fn data_dir() -> PathBuf {
     if let Some(dir) = std::env::current_exe()
@@ -34,12 +46,8 @@ fn data_dir() -> PathBuf {
         .and_then(|p| p.parent().map(|d| d.to_path_buf()))
     {
         let data = dir.join("data");
-        if std::fs::create_dir_all(&data).is_ok() {
-            let probe = data.join(".write-test");
-            if std::fs::write(&probe, b"1").is_ok() {
-                let _ = std::fs::remove_file(&probe);
-                return data;
-            }
+        if std::fs::create_dir_all(&data).is_ok() && dir_writable(&data) {
+            return data;
         }
     }
     std::env::var_os("LOCALAPPDATA")
