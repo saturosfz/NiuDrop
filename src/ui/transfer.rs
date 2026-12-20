@@ -9,6 +9,13 @@ impl NiuDrop {
         let hw_status = self.hw_status.clone();
         let mi_status = self.mi_status.clone();
         let op_status = self.op_status.clone();
+        let short_pc_name = std::env::var("COMPUTERNAME")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| {
+                let n = s.chars().count();
+                n > 0 && n < 8
+            });
         let ip = self.ip.map(|i| i.to_string()).unwrap_or_else(|| "无".into());
         let mi_account = xiaomi_account_label();
         let mi_signed = xiaomi_login::signed_in();
@@ -302,7 +309,18 @@ impl NiuDrop {
                             .text_size(px(11.5))
                             .text_color(rgb(MUTED))
                             .child("同一局域网并打开蓝牙；手机互传里选择电脑，首次需在手机上确认"),
-                    ),
+                    )
+                    .when(short_pc_name.is_some(), |card| {
+                        let pc = short_pc_name.clone().unwrap_or_default();
+                        card.child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(rgb(0xb45309))
+                                .child(format!(
+                                    "检测到 Windows 电脑名“{pc}”少于 8 个字符，OPPO / 一加 / 真我手机可能无法发现本机；请将电脑重命名为至少 8 个字符后重试。"
+                                )),
+                        )
+                    }),
             );
 
         // 自动接收

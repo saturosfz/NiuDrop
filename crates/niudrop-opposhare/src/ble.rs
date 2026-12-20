@@ -6,8 +6,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc as tokio_mpsc;
 use windows::core::{GUID, HSTRING};
 use windows::Devices::Bluetooth::Advertisement::{
-    BluetoothLEAdvertisement, BluetoothLEAdvertisementPublisher, BluetoothLEAdvertisementReceivedEventArgs,
-    BluetoothLEAdvertisementWatcher, BluetoothLEScanningMode,
+    BluetoothLEAdvertisement, BluetoothLEAdvertisementDataSection, BluetoothLEAdvertisementPublisher,
+    BluetoothLEAdvertisementReceivedEventArgs, BluetoothLEAdvertisementWatcher, BluetoothLEManufacturerData,
+    BluetoothLEScanningMode,
 };
 use windows::Devices::Bluetooth::GenericAttributeProfile::{
     GattCharacteristic, GattCharacteristicProperties, GattClientCharacteristicConfigurationDescriptorValue,
@@ -41,15 +42,24 @@ fn uuid16(short: u16) -> GUID {
 }
 
 pub fn olog(msg: impl AsRef<str>) {
+    const MAX_LOG: u64 = 1024 * 1024;
+    static LOG_LOCK: std::sync::OnceLock<Mutex<()>> = std::sync::OnceLock::new();
     let dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.join("data")));
     let Some(dir) = dir else { return };
     let _ = std::fs::create_dir_all(&dir);
+    let _guard = LOG_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap_or_else(|e| e.into_inner());
+    let path = dir.join("op-debug.log");
+    if std::fs::metadata(&path).map(|m| m.len() >= MAX_LOG).unwrap_or(false) {
+        let old = dir.join("op-debug.log.old");
+        let _ = std::fs::remove_file(&old);
+        let _ = std::fs::rename(&path, &old);
+    }
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(dir.join("op-debug.log"))
+        .open(&path)
     {
         let ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -370,17 +380,75 @@ pub fn start_server(
 
             // 手机通过 8881 + 本地名发现电脑；Windows GATT 服务本身只广播 9999，
             // 因此额外尝试独立广播包（失败不影响 GATT 连接接收）。
+            // 只设置 LocalName 时 WinRT 可能返回 0x80070057；补足本地名到至少 8 字符、
+            // 并带上 0x8881 服务 UUID / Manufacturer Data，让广播拥有合法载荷。
+            let raw_name = advertised_name.trim();
+            let computer_name = std::env::var("COMPUTERNAME").unwrap_or_default();
+            let pc_len = computer_name.trim().chars().count();
+            if pc_len > 0 && pc_len < 8 {
+                olog(format!(
+                    "警告: Windows 电脑名 {computer_name:?} 只有 {pc_len} 个字符（< 8），OPPO/一加/真我手机可能丢弃 0x8881 广播，请将电脑重命名为至少 8 个字符"
+                ));
+            }
+            let raw_len = raw_name.chars().count();
+            let adv_name = if raw_len > 0 && raw_len < 8 {
+                format!("NiuDrop-{raw_name}")
+            } else if raw_len == 0 {
+                "NiuDrop-PC".to_string()
+            } else {
+                raw_name.to_string()
+            };
             let publisher = (|| -> Result<BluetoothLEAdvertisementPublisher, String> {
-                let adv = BluetoothLEAdvertisement::new().map_err(|e| e.to_string())?;
-                adv.SetLocalName(&HSTRING::from(advertised_name.as_str())).map_err(|e| e.to_string())?;
-                let p = BluetoothLEAdvertisementPublisher::Create(&adv).map_err(|e| e.to_string())?;
-                let _ = p.SetUseExtendedAdvertisement(false);
-                p.Start().map_err(|e| e.to_string())?;
-                Ok(p)
+                let try_start = |with_payload: bool, raw_section: bool| -> Result<BluetoothLEAdvertisementPublisher, String> {
+                    let adv = BluetoothLEAdvertisement::new().map_err(|e| e.to_string())?;
+                    adv.SetLocalName(&HSTRING::from(adv_name.as_str()))
+                        .map_err(|e| e.to_string())?;
+                    adv.ServiceUuids()
+                        .and_then(|v| v.Append(uuid16(ADV_SERVICE_UUID)))
+                        .map_err(|e| e.to_string())?;
+                    if with_payload {
+                        if raw_section {
+                            let s = BluetoothLEAdvertisementDataSection::new().map_err(|e| e.to_string())?;
+                            s.SetDataType(0xFF).map_err(|e| e.to_string())?;
+                            s.SetData(&to_buffer(&[0xFF, 0xFF, 0x00])?).map_err(|e| e.to_string())?;
+                            adv.DataSections()
+                                .and_then(|v| v.Append(&s))
+                                .map_err(|e| e.to_string())?;
+                        } else {
+                            let md = BluetoothLEManufacturerData::new().map_err(|e| e.to_string())?;
+                            md.SetCompanyId(0x0006).map_err(|e| e.to_string())?;
+                            md.SetData(&to_buffer(&[0x00])?).map_err(|e| e.to_string())?;
+                            adv.ManufacturerData()
+                                .and_then(|v| v.Append(&md))
+                                .map_err(|e| e.to_string())?;
+                        }
+                    }
+                    let p = BluetoothLEAdvertisementPublisher::Create(&adv).map_err(|e| e.to_string())?;
+                    let _ = p.SetUseExtendedAdvertisement(false);
+                    let _ = p.SetIsAnonymous(false);
+                    p.Start().map_err(|e| e.to_string())?;
+                    Ok(p)
+                };
+                match try_start(false, false) {
+                    Ok(p) => Ok(p),
+                    Err(e1) => match try_start(true, false) {
+                        Ok(p) => {
+                            olog("BLE 本地名广播：追加 Manufacturer Data 后启动成功");
+                            Ok(p)
+                        }
+                        Err(e2) => match try_start(true, true) {
+                            Ok(p) => {
+                                olog("BLE 本地名广播：追加原始 0xFF Section 后启动成功");
+                                Ok(p)
+                            }
+                            Err(e3) => Err(format!("{e1} / {e2} / {e3}")),
+                        },
+                    },
+                }
             })();
             match &publisher {
-                Ok(_) => olog("BLE 8881 广播已启动"),
-                Err(e) => olog(format!("BLE 8881 广播失败（仅 9999 可连接广播）: {e}")),
+                Ok(_) => olog(format!("BLE 8881 本地名广播已启动: {adv_name}")),
+                Err(e) => olog(format!("BLE 8881 本地名广播失败（仅 9999/8881 GATT 服务广播）: {e}")),
             }
 
             let _keep = (provider, publisher, adv_provider);

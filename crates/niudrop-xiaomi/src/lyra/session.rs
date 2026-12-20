@@ -10,6 +10,7 @@ struct Channel {
     peer: u32,
     full: u32,
     key: Option<[u8; 32]>,
+    early_port: Option<Vec<u8>>,
 }
 impl Channel {
     fn decode_raw(&self, f: &LogicalFrameMsg) -> Result<LogicalInner> {
@@ -27,6 +28,18 @@ impl Channel {
         let i = self.decode_raw(f)?;
         ensure(i.close.is_none(), "peer closed logical channel")?;
         Ok(i)
+    }
+    // Keep one authenticated media port request if the SDK frame arrives
+    // before the service ACK (#550). It is consumed only after the ACK.
+    fn remember_port(&mut self, slot: u8, frame: &[u8]) {
+        if self.local != u32::from(slot) || self.early_port.is_some() {
+            return;
+        }
+        if let Some(key) = &self.key {
+            if let Ok(Some(request)) = sdk_control(key, frame, 2) {
+                self.early_port = Some(request);
+            }
+        }
     }
     fn key(&self) -> Result<&[u8; 32]> {
         Ok(self.key.as_ref().ok_or("missing channel key")?)
@@ -46,8 +59,9 @@ fn sync(a: &Account, service: &str, reply: bool) -> LogicalInner {
 }
 /// The body of SDK control `kind` in `frame` (flag byte, then the packet), or None for
 /// any other packet. Phones also send short unencrypted ones on this slot; they are
-/// skipped, not an error (#487). A port reply may come in clear, as it holds no secret;
-/// a port request carries the media key, so that one must be encrypted.
+/// skipped, not an error (#487). Real HyperOS phones send PeerPortRequest (kind 2) in
+/// clear on the authenticated KCP session too (#550), so accept both encrypted and
+/// clear frames once they carry a valid 16-byte SDK control header and length.
 fn sdk_control(key: &[u8; 32], frame: &[u8], kind: u8) -> Result<Option<Vec<u8>>> {
     let (flag, packet) = frame.split_first().ok_or("empty SDK frame")?;
     let encrypted = flag & 1 != 0;
@@ -56,7 +70,7 @@ fn sdk_control(key: &[u8; 32], frame: &[u8], kind: u8) -> Result<Option<Vec<u8>>
     } else {
         packet.to_vec()
     };
-    if clear.len() < 16 || clear[2] != kind || (!encrypted && kind != 3) {
+    if clear.len() < 16 || clear[2] != kind {
         return Ok(None);
     }
     ensure(
@@ -215,6 +229,13 @@ impl Session {
     }
     // Keep servicing the physical heartbeat and networking requests during file I/O.
     async fn next(&mut self, want: u8) -> Result<(u8, Vec<u8>)> {
+        self.next_with_port(want, None).await
+    }
+    async fn next_with_port(
+        &mut self,
+        want: u8,
+        mut inbound: Option<&mut Channel>,
+    ) -> Result<(u8, Vec<u8>)> {
         let mut hb = tokio::time::interval(Duration::from_secs(10));
         hb.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         hb.tick().await;
@@ -278,6 +299,11 @@ impl Session {
                 if want == 5 && kind == 5 {
                     return Ok((b[0], b[1..].to_vec()));
                 }
+                if kind == 5 && want == 2 {
+                    if let Some(c) = inbound.as_deref_mut() {
+                        c.remember_port(b[0], &b[1..]);
+                    }
+                }
             } else if kind == 2 && want == 2 {
                 return Ok((2, b.to_vec()));
             }
@@ -286,16 +312,20 @@ impl Session {
     pub async fn maintain(&mut self) -> Result<()> {
         self.next(0).await.map(|_| ())
     }
-    async fn frame(&mut self) -> Result<LogicalFrameMsg> {
-        let (_, b) = self.next(2).await?;
+    async fn frame(&mut self, inbound: Option<&mut Channel>) -> Result<LogicalFrameMsg> {
+        let (_, b) = self.next_with_port(2, inbound).await?;
         Ok(LogicalOuter::decode(&b[..])?
             .envelope
             .and_then(|e| e.frame)
             .ok_or("missing logical frame")?)
     }
-    async fn read(&mut self, c: &mut Channel, _server: bool) -> Result<LogicalInner> {
+    async fn read(&mut self, c: &mut Channel, server: bool) -> Result<LogicalInner> {
         loop {
-            let f = self.frame().await?;
+            let f = if server {
+                self.frame(Some(&mut *c)).await?
+            } else {
+                self.frame(None).await?
+            };
             if f.full() != c.full {
                 continue;
             }
@@ -394,7 +424,7 @@ impl Session {
     async fn accept_channel(&mut self) -> Result<Channel> {
         dlog("accept_channel: waiting for phone sync");
         let (c, service) = loop {
-            let f = self.frame().await?;
+            let f = self.frame(None).await?;
             if f.encrypted() {
                 // Phone closes the finished SHARE logical channel with an
                 // encrypted LOGI disconnect on the same physical session;
@@ -407,6 +437,7 @@ impl Session {
                 peer: f.local(),
                 full: f.full(),
                 key: None,
+                early_port: None,
             };
             let i = c.decode_raw(&f)?;
                 if let Some(close) = &i.close {
@@ -543,14 +574,20 @@ impl Session {
         express::Media::client(link, key, r.sdk_id()).await
     }
     pub async fn inbound(&mut self) -> Result<express::Media> {
-        let c = self.accept_channel().await?;
+        let mut c = self.accept_channel().await?;
         dlog("inbound: logical channel ready, waiting for media port request");
-        let c = timeout(Duration::from_secs(30), self.sdk(&c, 2))
+        let request = self.port_request(&mut c).await?;
+        dlog("inbound: got media port request");
+        self.media((c, request)).await
+    }
+    async fn port_request(&mut self, c: &mut Channel) -> Result<Vec<u8>> {
+        if let Some(request) = c.early_port.take() {
+            dlog("inbound: using early media port request");
+            return Ok(request);
+        }
+        timeout(Duration::from_secs(30), self.sdk(c, 2))
             .await
             .map_err(|_| "the phone did not ask for a media port")?
-            .map(|request| (c, request))?;
-        dlog("inbound: got media port request");
-        self.media(c).await
     }
     async fn media(&mut self, (c, request): (Channel, Vec<u8>)) -> Result<express::Media> {
         let s = UdpSocket::bind((self.ip, 0)).await?;
@@ -608,8 +645,24 @@ fn sdk_control_skips_unencrypted_frames() {
     assert_eq!(read(&sealed(2), 2), Some(vec![8, 1]));
     assert_eq!(
         read(&clear(2), 2),
-        None,
-        "a media key is never taken in clear"
+        Some(vec![8, 1]),
+        "HyperOS phones send PeerPortRequest in clear (#550)"
     );
     assert!(sdk_control(&[8; 32], &sealed(3), 3).is_err());
+
+    let mut c = Channel {
+        local: 128,
+        ..Default::default()
+    };
+    c.remember_port(128, &sealed(2));
+    assert!(c.early_port.is_none());
+    c.key = Some(key);
+    c.remember_port(127, &sealed(2));
+    c.remember_port(128, &sealed(3));
+    assert!(c.early_port.is_none());
+    c.remember_port(128, &clear(2));
+    assert_eq!(c.early_port, Some(vec![8, 1]));
+    c.early_port = None;
+    c.remember_port(128, &sealed(2));
+    assert_eq!(c.early_port, Some(vec![8, 1]));
 }

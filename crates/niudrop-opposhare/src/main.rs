@@ -188,10 +188,19 @@ fn frame_text(f: net::WsFrame) -> Option<String> {
 
 async fn recv_session(ctx: RecvCtx, mut ans_rx: oneshot::Receiver<bool>, mut stop_rx: oneshot::Receiver<()>) {
     let id = ctx.id.clone();
+    let stage = Arc::new(Mutex::new("setup"));
+    let stage_w = stage.clone();
     let result: Result<Vec<(String, PathBuf, u64)>, String> = async {
+        let set_stage = |s: &'static str| {
+            *stage_w.lock().unwrap() = s;
+            ble::olog(format!("接收阶段 -> {s}"));
+        };
         let cfg = net::make_client_config();
+        set_stage("connect");
         let mut stream = net::tls_connect(&ctx.host.to_string(), ctx.port, cfg.clone()).await?;
+        set_stage("handshake");
         net::ws_connect_client(&mut stream, &ctx.host.to_string(), ctx.port).await?;
+        set_stage("negotiation");
 
         // 局域网测速端口（port + 1）
         let udp_sock = if ctx.port < 65535 {
@@ -300,6 +309,7 @@ async fn recv_session(ctx: RecvCtx, mut ans_rx: oneshot::Receiver<bool>, mut sto
             }
         }
         let req = pending.ok_or("未收到 sendRequest")?;
+        set_stage("offer");
         let payload = &req.payload;
         let task_id = json_str(payload, "id").ok_or("sendRequest 缺少任务 ID")?;
         if task_id.is_empty() || task_id.len() > 256 {
@@ -332,6 +342,7 @@ async fn recv_session(ctx: RecvCtx, mut ans_rx: oneshot::Receiver<bool>, mut sto
                 "files": files_ui,
             }),
         );
+        set_stage("consent");
         let accepted = tokio::select! {
             r = &mut ans_rx => matches!(r, Ok(true)),
             _ = &mut stop_rx => false,
@@ -356,6 +367,7 @@ async fn recv_session(ctx: RecvCtx, mut ans_rx: oneshot::Receiver<bool>, mut sto
         net::write_ws_text(&mut stream, &wire::wire("ack", req.index, "sendRequest", None), false).await?;
 
         // 下载 ZIP
+        set_stage("download");
         let cfg2 = net::make_client_config();
         let mut dl = net::tls_connect(&ctx.host.to_string(), ctx.port, cfg2).await?;
         let req_text = format!(
@@ -412,6 +424,7 @@ async fn recv_session(ctx: RecvCtx, mut ans_rx: oneshot::Receiver<bool>, mut sto
         }
 
         // 解压并落盘（CRC 校验）
+        set_stage("unpack");
         let folder_for_extract = ctx.folder.clone();
         let id_prog = id.clone();
         let tmp_path = tmp.path().to_path_buf();
@@ -459,8 +472,10 @@ async fn recv_session(ctx: RecvCtx, mut ans_rx: oneshot::Receiver<bool>, mut sto
         }
         Err(reason) => {
             ctx.server.notify(b"3");
+            let st = *stage.lock().unwrap();
             let shown = if reason == "__declined__" { "已拒绝或超时" } else { reason.as_str() };
-            emit("lost", json!({"id": id, "reason": shown}));
+            ble::olog(format!("接收失败 stage={st} reason={shown}"));
+            emit("lost", json!({"id": id, "reason": shown, "rxStage": st}));
         }
     }
 }

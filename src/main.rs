@@ -1114,10 +1114,11 @@ impl NiuDrop {
                     if self.incoming.as_ref().is_none_or(|inc| Some(inc.id.as_str()) == v["id"].as_str() || v["id"].is_null()) {
                         self.incoming = None;
                     }
-                    self.notice = format!(
-                        "传输取消或中断: {}",
-                        v["reason"].as_str().unwrap_or("")
-                    );
+                    let reason = v["reason"].as_str().unwrap_or("");
+                    self.notice = match v["rxStage"].as_str().filter(|s| !s.is_empty()) {
+                        Some(stage) => format!("传输取消或中断（{stage}）: {reason}"),
+                        None => format!("传输取消或中断: {reason}"),
+                    };
                 }
                 "busy" => {}
                 "send" => {
