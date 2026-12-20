@@ -729,7 +729,7 @@ impl NiuDrop {
                 let cfg = json!({"do":"config","values":{"discoverable": true}});
                 self.cmd_to("oppo", cfg);
                 self.cmd_to("oppo", json!({"do":"look","on":true}));
-                self.op_status = "运行中（BLE / 局域网）".into();
+                self.op_status = "运行中".into();
             }
             Err(e) => self.op_status = format!("启动失败: {e}"),
         }
@@ -1234,7 +1234,7 @@ impl NiuDrop {
                             if is_err {
                                 self.op_status = format!("启动失败 · {shown}");
                             } else {
-                                self.op_status = "运行中（BLE / 局域网）".into();
+                                self.op_status = "运行中".into();
                             }
                         } else if is_err {
                             self.mi_status = format!("启动失败 · {shown}");
