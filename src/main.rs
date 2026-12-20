@@ -154,7 +154,7 @@ impl Default for Settings {
             folder: r"D:\Backup\Downloads\Niudrop".into(),
             huawei: true,
             xiaomi: true,
-            oppo: true,
+            oppo: false,
             device_icon: "auto".into(),
                         drag_float: true,
             dock_edge: "right".into(),
