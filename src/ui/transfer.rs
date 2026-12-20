@@ -275,7 +275,7 @@ impl NiuDrop {
                                     .text_size(px(13.))
                                     .font_weight(FontWeight::MEDIUM)
                                     .whitespace_nowrap()
-                                    .child("OPPO / 一加 / 真我 互传（实验性）"),
+                                    .child("OPPO / 一加 / 真我 互传（试验性）"),
                             )
                             .child(
                                 div()
