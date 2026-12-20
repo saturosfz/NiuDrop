@@ -5,8 +5,10 @@ impl NiuDrop {
     pub(crate) fn transfer_page(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let hw_on = self.settings.huawei;
         let mi_on = self.settings.xiaomi;
+        let op_on = self.settings.oppo;
         let hw_status = self.hw_status.clone();
         let mi_status = self.mi_status.clone();
+        let op_status = self.op_status.clone();
         let ip = self.ip.map(|i| i.to_string()).unwrap_or_else(|| "无".into());
         let mi_account = xiaomi_account_label();
         let mi_signed = xiaomi_login::signed_in();
@@ -250,6 +252,57 @@ impl NiuDrop {
                                 ),
                         )
                     }),
+            )
+            // 互传联盟（OPPO / 一加 / 真我）
+            .child(
+                div()
+                    .w_full()
+                    .card_style()
+                    .px(px(14.))
+                    .py(px(12.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .child(
+                                div()
+                                    .flex_grow(1.)
+                                    .min_w_0()
+                                    .text_size(px(13.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .whitespace_nowrap()
+                                    .child("OPPO / 一加 / 真我 互传"),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .pr(px(8.))
+                                    .text_size(px(11.))
+                                    .text_color(rgb(0x6b6b73))
+                                    .whitespace_nowrap()
+                                    .child(op_status),
+                            )
+                            .child(
+                                div()
+                                    .id("sw-oppo")
+                                    .cursor_pointer()
+                                    .child(toggle_switch(op_on))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.settings.oppo = !this.settings.oppo;
+                                        this.apply_transfer_switches(cx);
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(rgb(MUTED))
+                            .child("同一局域网并打开蓝牙；手机互传里选择电脑，首次需在手机上确认"),
+                    ),
             );
 
         // 自动接收

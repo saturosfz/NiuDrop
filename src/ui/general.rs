@@ -449,7 +449,13 @@ impl NiuDrop {
             self.peers.iter().find(|p| &p.id == id).map(|p| {
                 (
                     p.name.clone(),
-                    if p.proto == "huawei" { "华为分享" } else { "小米互传" },
+                    if p.proto == "huawei" {
+                        "华为分享"
+                    } else if p.proto == "oppo" {
+                        "互传联盟"
+                    } else {
+                        "小米互传"
+                    },
                 )
             })
         });
@@ -485,6 +491,7 @@ impl NiuDrop {
                 Some((n, pr)) => (n.clone(), pr.to_string()),
                 None if id.starts_with("hw:") => ("华为设备（当前离线）".to_string(), String::new()),
                 None if id.starts_with("mlx:") => ("小米设备（当前离线）".to_string(), String::new()),
+                None if id.starts_with("mta11:") || id.starts_with("ble:") => ("OPPO / 一加 / 真我设备（当前离线）".to_string(), String::new()),
                 None => ("默认设备（当前离线）".to_string(), String::new()),
             };
             let rm = id.clone();

@@ -13,7 +13,8 @@ NiuDrop 参考并复用了以下开源项目的协议实现与代码：
 
 2. anDrop
    许可：GNU 通用公共许可证第 3 版（GPL-3.0）
-   说明：NekoDrop 的华为分享实现基于 anDrop，NiuDrop 间接复用。
+   说明：NekoDrop 的华为分享实现基于 anDrop，NiuDrop 间接复用；
+   NiuDrop 的互传联盟引擎（OPPOshare.exe）亦直接参考并移植自 anDrop。
 
 3. hyperclix 小米互联协议定义（protos/xiaomi）
    许可：见随附 LICENSE.hyperclix.txt

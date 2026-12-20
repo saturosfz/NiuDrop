@@ -165,7 +165,11 @@ impl NiuDrop {
             let px_c = COLS[col];
             let py_c = ROWS[row];
             let kind = peer_kind(p);
-            let proto_label = if p.proto == "huawei" { "华为分享" } else { "小米互传" };
+            let proto_label = match p.proto {
+                "huawei" => "华为分享",
+                "oppo" => "互传联盟",
+                _ => "小米互传",
+            };
             let peer_id = p.id.clone();
             let peer_name = p.name.clone();
             let peer_id_2 = p.id.clone();

@@ -100,6 +100,15 @@ fn peer_kind(p: &PeerInfo) -> &'static str {
 
 const TAG_HW: u8 = 1;
 const TAG_MI: u8 = 2;
+const TAG_OP: u8 = 3;
+
+fn tag_proto(tag: u8) -> &'static str {
+    match tag {
+        TAG_HW => "huawei",
+        TAG_MI => "xiaomi",
+        _ => "oppo",
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
@@ -116,6 +125,7 @@ struct Settings {
     folder: String,
     huawei: bool,
     xiaomi: bool,
+    oppo: bool,
     /// 本机图标：auto | desktop | laptop
     device_icon: String,
         /// 拖动文件时显示悬浮窗
@@ -144,6 +154,7 @@ impl Default for Settings {
             folder: r"D:\Backup\Downloads\Niudrop".into(),
             huawei: true,
             xiaomi: true,
+            oppo: true,
             device_icon: "auto".into(),
                         drag_float: true,
             dock_edge: "right".into(),
@@ -163,7 +174,7 @@ struct PeerInfo {
     id: String,
     name: String,
     model: String,
-    proto: &'static str, // "huawei" | "xiaomi"
+    proto: &'static str, // "huawei" | "xiaomi" | "oppo"
 }
 
 #[derive(Clone)]
@@ -183,7 +194,7 @@ struct Incoming {
     done: u64,
     count: usize,
     state: u8, // 0 = 等待确认, 1 = 已接受/传输中
-    proto: &'static str, // "huawei" | "xiaomi"，来自发起 asked 事件的 worker
+    proto: &'static str, // "huawei" | "xiaomi" | "oppo"，来自发起 asked 事件的 worker
     speed: f64,
     sample: Option<(u64, std::time::Instant)>,
 }
@@ -449,10 +460,13 @@ struct NiuDrop {
     about_update_msg: String,
     hw_status: String,
     mi_status: String,
+    op_status: String,
     hw_child: Option<Child>,
     hw_in: Option<ChildStdin>,
     mi_child: Option<Child>,
     mi_in: Option<ChildStdin>,
+    op_child: Option<Child>,
+    op_in: Option<ChildStdin>,
     rx: Receiver<(u8, Value)>,
     tx: Sender<(u8, Value)>,
     name_edit: gpui::Entity<Edit>,
@@ -472,6 +486,7 @@ struct NiuDrop {
     pending_send: Option<(String, Vec<String>)>,
     hw_last_try: Option<std::time::Instant>,
     mi_last_try: Option<std::time::Instant>,
+    op_last_try: Option<std::time::Instant>,
     mi_logging_in: bool,
     mi_qr: Option<std::sync::Arc<Image>>,
     mi_error: String,
@@ -568,10 +583,10 @@ fn expand_send_paths(paths: &[String]) -> Vec<String> {
 
 impl NiuDrop {
     fn cmd_to(&mut self, proto: &str, v: Value) {
-        let slot = if proto == "huawei" {
-            self.hw_in.as_mut()
-        } else {
-            self.mi_in.as_mut()
+        let slot = match proto {
+            "huawei" => self.hw_in.as_mut(),
+            "xiaomi" => self.mi_in.as_mut(),
+            _ => self.op_in.as_mut(),
         };
         if let Some(w) = slot {
             let _ = writeln!(w, "{v}");
@@ -594,6 +609,16 @@ impl NiuDrop {
             let _ = writeln!(w, "{}", json!({"do":"quit"}));
         }
         if let Some(mut c) = self.mi_child.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+
+    fn stop_oppo(&mut self) {
+        if let Some(mut w) = self.op_in.take() {
+            let _ = writeln!(w, "{}", json!({"do":"quit"}));
+        }
+        if let Some(mut c) = self.op_child.take() {
             let _ = c.kill();
             let _ = c.wait();
         }
@@ -676,6 +701,41 @@ impl NiuDrop {
         cx.notify();
     }
 
+    fn start_oppo(&mut self, cx: &mut Context<Self>) {
+        self.stop_oppo();
+        self.op_last_try = Some(std::time::Instant::now());
+        let Some(ip) = self.ip else {
+            self.op_status = "未找到局域网 IPv4 地址".into();
+            return;
+        };
+        let exe = worker_exe("OPPOshare.exe");
+        if !exe.exists() {
+            self.op_status = "缺少 OPPOshare.exe".into();
+            return;
+        }
+        let _ = std::fs::create_dir_all(&self.settings.folder);
+        let args = vec![
+            "--name".to_string(),
+            self.settings.device_name.clone(),
+            "--folder".to_string(),
+            self.settings.folder.clone(),
+            "--address".to_string(),
+            ip.to_string(),
+        ];
+        match spawn_worker(&exe, &args, TAG_OP, self.tx.clone()) {
+            Ok((c, w)) => {
+                self.op_child = Some(c);
+                self.op_in = Some(w);
+                let cfg = json!({"do":"config","values":{"discoverable": true}});
+                self.cmd_to("oppo", cfg);
+                self.cmd_to("oppo", json!({"do":"look","on":true}));
+                self.op_status = "运行中（BLE / 局域网）".into();
+            }
+            Err(e) => self.op_status = format!("启动失败: {e}"),
+        }
+        cx.notify();
+    }
+
     fn apply_transfer_switches(&mut self, cx: &mut Context<Self>) {
         save_settings(&self.settings);
         if self.settings.huawei && self.hw_child.is_none() {
@@ -689,6 +749,12 @@ impl NiuDrop {
         } else if !self.settings.xiaomi {
             self.stop_xiaomi();
             self.mi_status = "已关闭".into();
+        }
+        if self.settings.oppo && self.op_child.is_none() {
+            self.start_oppo(cx);
+        } else if !self.settings.oppo {
+            self.stop_oppo();
+            self.op_status = "已关闭".into();
         }
         cx.notify();
     }
@@ -859,7 +925,7 @@ impl NiuDrop {
                     let id = v["id"].as_str().unwrap_or_default().to_string();
                     let name = v["name"].as_str().unwrap_or("设备").to_string();
                     let model = v["model"].as_str().unwrap_or("").to_string();
-                    let proto: &'static str = if tag == TAG_HW { "huawei" } else { "xiaomi" };
+                    let proto: &'static str = tag_proto(tag);
                     if let Some(p) = self.peers.iter_mut().find(|p| p.id == id) {
                         p.name = name;
                         p.model = model;
@@ -883,8 +949,10 @@ impl NiuDrop {
                             save_settings(&self.settings);
                             self.stop_huawei();
                             self.stop_xiaomi();
+                            self.stop_oppo();
                             self.hw_child = None;
                             self.mi_child = None;
+                            self.op_child = None;
                             self.apply_transfer_switches(cx);
                             self.notice = format!("接收文件夹已更改为 {p}");
                         }
@@ -918,7 +986,7 @@ impl NiuDrop {
                     let sender = v["sender"].as_str().unwrap_or("设备").to_string();
                     let total = v["total"].as_u64().unwrap_or(0);
                     let count = v["files"].as_array().map(|a| a.len()).unwrap_or(0);
-                    let proto: &'static str = if tag == TAG_HW { "huawei" } else { "xiaomi" };
+                    let proto: &'static str = tag_proto(tag);
                     // 上一张确认卡还没处理就被新请求覆盖时，先替它拒绝，避免对面干等
                     if let Some(old) = self.incoming.take() {
                         if old.state == 0 {
@@ -1162,6 +1230,12 @@ impl NiuDrop {
                             } else {
                                 self.hw_status = "运行中（UDP 5684 / TCP 38791）".into();
                             }
+                        } else if tag == TAG_OP {
+                            if is_err {
+                                self.op_status = format!("启动失败 · {shown}");
+                            } else {
+                                self.op_status = "运行中（BLE / 局域网）".into();
+                            }
                         } else if is_err {
                             self.mi_status = format!("启动失败 · {shown}");
                         } else {
@@ -1231,6 +1305,16 @@ impl NiuDrop {
                 dead = true;
             }
         }
+        if let Some(c) = self.op_child.as_mut() {
+            if let Ok(Some(st)) = c.try_wait() {
+                self.op_child = None;
+                self.op_in = None;
+                if self.settings.oppo && !self.op_status.starts_with("启动失败") {
+                    self.op_status = format!("已退出 ({st})");
+                }
+                dead = true;
+            }
+        }
         // 端口被占用 / 子进程意外退出时，每 5 秒自动重试一次（例如端口释放后自动恢复）
         let retry_due = |t: Option<std::time::Instant>| {
             t.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(5))
@@ -1253,6 +1337,14 @@ impl NiuDrop {
             self.start_xiaomi(cx);
             dead = true;
         }
+        if self.settings.oppo
+            && self.op_child.is_none()
+            && self.op_in.is_none()
+            && retry_due(self.op_last_try)
+        {
+            self.start_oppo(cx);
+            dead = true;
+        }
         if dead {
             cx.notify();
         }
@@ -1270,6 +1362,7 @@ impl Drop for NiuDrop {
         set_keep_awake(false);
         self.stop_huawei();
         self.stop_xiaomi();
+        self.stop_oppo();
     }
 }
 
@@ -1680,10 +1773,13 @@ fn main() {
                         about_update_msg: String::new(),
                         hw_status: "未启动".into(),
                         mi_status: "未启动".into(),
+                        op_status: "未启动".into(),
                         hw_child: None,
                         hw_in: None,
                         mi_child: None,
                         mi_in: None,
+                        op_child: None,
+                        op_in: None,
                         rx,
                         tx: tx_for_poll,
                         name_edit,
@@ -1700,6 +1796,7 @@ fn main() {
                         rail_open: true,
                         hw_last_try: None,
                         mi_last_try: None,
+                        op_last_try: None,
                         mi_logging_in: false,
                         mi_qr: None,
                         mi_error: String::new(),
@@ -1717,6 +1814,9 @@ fn main() {
                     }
                     if app.settings.xiaomi {
                         app.start_xiaomi(cx);
+                    }
+                    if app.settings.oppo {
+                        app.start_oppo(cx);
                     }
                     if std::env::var_os("NIUDROP_DEMO").is_some() {
                         let demo_devices: [(&str, &str, &str); 8] = [

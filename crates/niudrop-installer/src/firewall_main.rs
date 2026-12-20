@@ -12,10 +12,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MessageBoxW, MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND,
 };
 
-const RULES: [(&str, &str); 3] = [
+const RULES: [(&str, &str); 4] = [
     ("NiuDrop Portable App", "NiuDrop.exe"),
     ("NiuDrop Portable Xiaomi receiver", "XiaoMiShare.exe"),
     ("NiuDrop Portable Huawei share", "HuaweiShare.exe"),
+    ("NiuDrop Portable OPPO share", "OPPOshare.exe"),
 ];
 
 fn wide(s: &str) -> Vec<u16> {

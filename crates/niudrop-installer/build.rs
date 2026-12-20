@@ -50,6 +50,7 @@ fn main() {
         ("NiuDrop.exe".into(), payload_dir.join("NiuDrop.exe")),
         ("XiaoMiShare.exe".into(), payload_dir.join("XiaoMiShare.exe")),
         ("HuaweiShare.exe".into(), payload_dir.join("HuaweiShare.exe")),
+        ("OPPOshare.exe".into(), payload_dir.join("OPPOshare.exe")),
         ("LICENSE".into(), repo_root.join("LICENSE")),
         ("README.md".into(), repo_root.join("README.md")),
     ];

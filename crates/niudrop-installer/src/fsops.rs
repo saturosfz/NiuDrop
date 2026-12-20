@@ -37,15 +37,17 @@ const UNINSTALL_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Unins
 const LEGACY_INNO_SUBKEY: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{A7C2E6B1-3F4D-4C8A-9E21-6D5B0F7A9C31}_is1";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-const FW_RULES: [(&str, &str); 3] = [
+const FW_RULES: [(&str, &str); 4] = [
     ("NiuDrop Xiaomi receiver", "XiaoMiShare.exe"),
     ("NiuDrop Huawei share", "HuaweiShare.exe"),
+    ("NiuDrop OPPO share", "OPPOshare.exe"),
     ("NiuDrop App", "NiuDrop.exe"),
 ];
 const OLD_WORKERS: [&str; 2] = ["nekodrop-huaweishare.exe", "nekodrop-xiaomi.exe"];
-const KILL_TARGETS: [&str; 5] = [
+const KILL_TARGETS: [&str; 6] = [
     "NiuDrop.exe",
     "HuaweiShare.exe",
+    "OPPOshare.exe",
     "XiaoMiShare.exe",
     "nekodrop-huaweishare.exe",
     "nekodrop-xiaomi.exe",
@@ -572,6 +574,7 @@ pub fn uninstall(dir: &Path, progress: Progress) -> Result<(), String> {
         for name in [
             "NiuDrop.exe",
             "HuaweiShare.exe",
+            "OPPOshare.exe",
             "XiaoMiShare.exe",
             "LICENSE",
             "README.md",
