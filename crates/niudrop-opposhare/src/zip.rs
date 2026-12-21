@@ -458,7 +458,6 @@ pub fn extract_archive<F: FnMut(u64, u64)>(
                     }
                     read_chunk(&mut out, &buf[..n], &mut len, &mut crc)?;
                 }
-                remaining = limited.limit();
             }
             if len != e.usize {
                 return Err("压缩包内文件不完整".into());

@@ -31,6 +31,7 @@ impl Channel {
     }
     // Keep one authenticated media port request if the SDK frame arrives
     // before the service ACK (#550). It is consumed only after the ACK.
+    // Frames before the channel key is established are not cached.
     fn remember_port(&mut self, slot: u8, frame: &[u8]) {
         if self.local != u32::from(slot) || self.early_port.is_some() {
             return;
@@ -296,12 +297,14 @@ impl Session {
                     v.extend_from_slice(&b[1..]);
                     return Ok((b[0], v));
                 }
-                if want == 5 && kind == 5 {
-                    return Ok((b[0], b[1..].to_vec()));
-                }
-                if kind == 5 && want == 2 {
-                    if let Some(c) = inbound.as_deref_mut() {
-                        c.remember_port(b[0], &b[1..]);
+                if kind == 5 {
+                    if want == 5 {
+                        return Ok((b[0], b[1..].to_vec()));
+                    }
+                    if want == 2 {
+                        if let Some(c) = inbound.as_deref_mut() {
+                            c.remember_port(b[0], &b[1..]);
+                        }
                     }
                 }
             } else if kind == 2 && want == 2 {
@@ -322,7 +325,7 @@ impl Session {
     async fn read(&mut self, c: &mut Channel, server: bool) -> Result<LogicalInner> {
         loop {
             let f = if server {
-                self.frame(Some(&mut *c)).await?
+                self.frame(Some(c)).await?
             } else {
                 self.frame(None).await?
             };

@@ -1,21 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Windows BLE：扫描手机广播（3333/3334）、作为中心发送、作为外设接收。
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc as tokio_mpsc;
 use windows::core::{GUID, HSTRING};
 use windows::Devices::Bluetooth::Advertisement::{
-    BluetoothLEAdvertisement, BluetoothLEAdvertisementDataSection, BluetoothLEAdvertisementPublisher,
-    BluetoothLEAdvertisementReceivedEventArgs, BluetoothLEAdvertisementWatcher, BluetoothLEManufacturerData,
-    BluetoothLEScanningMode,
+    BluetoothLEAdvertisement, BluetoothLEAdvertisementPublisher, BluetoothLEAdvertisementReceivedEventArgs,
+    BluetoothLEAdvertisementWatcher, BluetoothLEScanningMode,
 };
 use windows::Devices::Bluetooth::GenericAttributeProfile::{
     GattCharacteristic, GattCharacteristicProperties, GattClientCharacteristicConfigurationDescriptorValue,
     GattCommunicationStatus, GattDeviceService, GattLocalCharacteristic, GattLocalCharacteristicParameters,
     GattProtectionLevel, GattReadRequestedEventArgs, GattServiceProvider,
-    GattServiceProviderAdvertisingParameters, GattSubscribedClient, GattValueChangedEventArgs,
-    GattWriteRequestedEventArgs,
+    GattServiceProviderAdvertisingParameters, GattValueChangedEventArgs, GattWriteRequestedEventArgs,
 };
 use windows::Devices::Bluetooth::BluetoothLEDevice;
 use windows::Foundation::TypedEventHandler;
@@ -41,33 +40,97 @@ fn uuid16(short: u16) -> GUID {
     }
 }
 
+const MAX_LOG: u64 = 1024 * 1024;
+
+struct RotatingLog {
+    path: Option<PathBuf>,
+    old: Option<PathBuf>,
+    file: Option<std::fs::File>,
+    written: u64,
+}
+
+impl RotatingLog {
+    fn new(filename: &str) -> Self {
+        let dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join("data")));
+        let Some(dir) = dir else {
+            return Self { path: None, old: None, file: None, written: 0 };
+        };
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join(filename);
+        let old = dir.join(format!("{filename}.old"));
+        let written = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let mut log = Self {
+            path: Some(path),
+            old: Some(old),
+            file: None,
+            written,
+        };
+        if log.written >= MAX_LOG {
+            log.rotate();
+        }
+        log
+    }
+
+    fn rotate(&mut self) {
+        self.file = None;
+        let (Some(path), Some(old)) = (&self.path, &self.old) else {
+            return;
+        };
+        let _ = std::fs::remove_file(old);
+        if std::fs::rename(path, old).is_ok() {
+            self.written = 0;
+        } else if let Ok(f) = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(path)
+        {
+            // 旧日志被占用时至少截断当前文件，避免无限增长。
+            self.file = Some(f);
+            self.written = 0;
+        }
+    }
+
+    fn write_line(&mut self, line: &str) {
+        use std::io::Write;
+        if self.path.is_none() {
+            return;
+        }
+        if self.written >= MAX_LOG {
+            self.rotate();
+        }
+        if self.file.is_none() {
+            let Some(path) = &self.path else { return };
+            self.file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+                .ok();
+            if self.file.is_none() {
+                return;
+            }
+        }
+        if let Some(f) = self.file.as_mut() {
+            if f.write_all(line.as_bytes()).is_ok() {
+                self.written += line.len() as u64;
+            } else {
+                self.file = None;
+            }
+        }
+    }
+}
+
 pub fn olog(msg: impl AsRef<str>) {
-    const MAX_LOG: u64 = 1024 * 1024;
-    static LOG_LOCK: std::sync::OnceLock<Mutex<()>> = std::sync::OnceLock::new();
-    let dir = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join("data")));
-    let Some(dir) = dir else { return };
-    let _ = std::fs::create_dir_all(&dir);
-    let _guard = LOG_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap_or_else(|e| e.into_inner());
-    let path = dir.join("op-debug.log");
-    if std::fs::metadata(&path).map(|m| m.len() >= MAX_LOG).unwrap_or(false) {
-        let old = dir.join("op-debug.log.old");
-        let _ = std::fs::remove_file(&old);
-        let _ = std::fs::rename(&path, &old);
-    }
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-    {
-        let ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis())
-            .unwrap_or(0);
-        use std::io::Write as _;
-        let _ = writeln!(f, "{ms} {}", msg.as_ref());
-    }
+    static LOG: std::sync::OnceLock<Mutex<RotatingLog>> = std::sync::OnceLock::new();
+    let log = LOG.get_or_init(|| Mutex::new(RotatingLog::new("op-debug.log")));
+    let mut log = log.lock().unwrap_or_else(|e| e.into_inner());
+    let ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    log.write_line(&format!("{ms} {}\n", msg.as_ref()));
 }
 
 fn read_buffer(buf: &IBuffer) -> Result<Vec<u8>, String> {
@@ -378,11 +441,9 @@ pub fn start_server(
                 Err(e) => olog(format!("BLE 8881 服务广播失败: {e}")),
             }
 
-            // 手机通过 8881 + 本地名发现电脑；Windows GATT 服务本身只广播 9999，
-            // 因此额外尝试独立广播包（失败不影响 GATT 连接接收）。
-            // 只设置 LocalName 时 WinRT 可能返回 0x80070057；补足本地名到至少 8 字符、
-            // 并带上 0x8881 服务 UUID / Manufacturer Data，让广播拥有合法载荷。
-            let raw_name = advertised_name.trim();
+            // 手机通过 8881 + 本地名发现电脑；Windows GATT 服务本身只广播 9999。
+            // 独立 BluetoothLEAdvertisementPublisher 在 GATT 广播已启动时可能被
+            // Windows 拒绝（0x80070057），这里只做一次尽力尝试，失败继续使用 GATT。
             let computer_name = std::env::var("COMPUTERNAME").unwrap_or_default();
             let pc_len = computer_name.trim().chars().count();
             if pc_len > 0 && pc_len < 8 {
@@ -390,71 +451,37 @@ pub fn start_server(
                     "警告: Windows 电脑名 {computer_name:?} 只有 {pc_len} 个字符（< 8），OPPO/一加/真我手机可能丢弃 0x8881 广播，请将电脑重命名为至少 8 个字符"
                 ));
             }
-            let raw_len = raw_name.chars().count();
-            let adv_name = if raw_len > 0 && raw_len < 8 {
-                format!("NiuDrop-{raw_name}")
-            } else if raw_len == 0 {
-                "NiuDrop-PC".to_string()
+            let adv_name = if advertised_name.trim().is_empty() {
+                "NiuDrop-PC"
             } else {
-                raw_name.to_string()
+                advertised_name.trim()
             };
-            let publisher = (|| -> Result<BluetoothLEAdvertisementPublisher, String> {
-                let try_start = |with_payload: bool, raw_section: bool| -> Result<BluetoothLEAdvertisementPublisher, String> {
-                    let adv = BluetoothLEAdvertisement::new().map_err(|e| e.to_string())?;
-                    adv.SetLocalName(&HSTRING::from(adv_name.as_str()))
-                        .map_err(|e| e.to_string())?;
-                    adv.ServiceUuids()
-                        .and_then(|v| v.Append(uuid16(ADV_SERVICE_UUID)))
-                        .map_err(|e| e.to_string())?;
-                    if with_payload {
-                        if raw_section {
-                            let s = BluetoothLEAdvertisementDataSection::new().map_err(|e| e.to_string())?;
-                            s.SetDataType(0xFF).map_err(|e| e.to_string())?;
-                            s.SetData(&to_buffer(&[0xFF, 0xFF, 0x00])?).map_err(|e| e.to_string())?;
-                            adv.DataSections()
-                                .and_then(|v| v.Append(&s))
-                                .map_err(|e| e.to_string())?;
-                        } else {
-                            let md = BluetoothLEManufacturerData::new().map_err(|e| e.to_string())?;
-                            md.SetCompanyId(0x0006).map_err(|e| e.to_string())?;
-                            md.SetData(&to_buffer(&[0x00])?).map_err(|e| e.to_string())?;
-                            adv.ManufacturerData()
-                                .and_then(|v| v.Append(&md))
-                                .map_err(|e| e.to_string())?;
-                        }
-                    }
-                    let p = BluetoothLEAdvertisementPublisher::Create(&adv).map_err(|e| e.to_string())?;
-                    let _ = p.SetUseExtendedAdvertisement(false);
-                    let _ = p.SetIsAnonymous(false);
-                    p.Start().map_err(|e| e.to_string())?;
-                    Ok(p)
-                };
-                match try_start(false, false) {
-                    Ok(p) => Ok(p),
-                    Err(e1) => match try_start(true, false) {
-                        Ok(p) => {
-                            olog("BLE 本地名广播：追加 Manufacturer Data 后启动成功");
-                            Ok(p)
-                        }
-                        Err(e2) => match try_start(true, true) {
-                            Ok(p) => {
-                                olog("BLE 本地名广播：追加原始 0xFF Section 后启动成功");
-                                Ok(p)
-                            }
-                            Err(e3) => Err(format!("{e1} / {e2} / {e3}")),
-                        },
-                    },
+            let publisher = match (|| -> Result<BluetoothLEAdvertisementPublisher, String> {
+                let adv = BluetoothLEAdvertisement::new().map_err(|e| e.to_string())?;
+                adv.SetLocalName(&HSTRING::from(adv_name))
+                    .map_err(|e| e.to_string())?;
+                adv.ServiceUuids()
+                    .and_then(|v| v.Append(uuid16(ADV_SERVICE_UUID)))
+                    .map_err(|e| e.to_string())?;
+                let p = BluetoothLEAdvertisementPublisher::Create(&adv).map_err(|e| e.to_string())?;
+                let _ = p.SetUseExtendedAdvertisement(false);
+                p.Start().map_err(|e| e.to_string())?;
+                Ok(p)
+            })() {
+                Ok(p) => {
+                    olog(format!("BLE 8881 本地名广播已启动: {adv_name}"));
+                    Some(p)
                 }
-            })();
-            match &publisher {
-                Ok(_) => olog(format!("BLE 8881 本地名广播已启动: {adv_name}")),
-                Err(e) => olog(format!("BLE 8881 本地名广播失败（仅 9999/8881 GATT 服务广播）: {e}")),
-            }
+                Err(e) => {
+                    olog(format!("BLE 8881 本地名广播未启动（系统返回 {e}，仅使用 9999/8881 GATT 广播）"));
+                    None
+                }
+            };
 
-            let _keep = (provider, publisher, adv_provider);
+            let _keep = (provider, adv_provider, publisher);
             let _ = ready_tx.send(Ok(c_notify.clone()));
             loop {
-                std::thread::sleep(std::time::Duration::from_secs(3600));
+                std::thread::park();
                 let _ = &_keep;
             }
         })();

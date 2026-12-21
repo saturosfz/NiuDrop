@@ -6,13 +6,12 @@ mod net;
 mod wire;
 mod zip;
 
-use base64::Engine as _;
 use crypto::Keys;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket as StdUdpSocket};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -25,6 +24,47 @@ use tokio_rustls::TlsAcceptor;
 const PROTOCOL: &str = "oppo";
 const VERSION: &str = "10014";
 const MAX_COUNT: usize = 10_000;
+
+#[derive(Clone, Copy)]
+#[repr(u8)]
+enum RxStage {
+    Setup,
+    Connect,
+    Handshake,
+    Negotiation,
+    Offer,
+    Consent,
+    Download,
+    Unpack,
+}
+
+impl RxStage {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Setup => "setup",
+            Self::Connect => "connect",
+            Self::Handshake => "handshake",
+            Self::Negotiation => "negotiation",
+            Self::Offer => "offer",
+            Self::Consent => "consent",
+            Self::Download => "download",
+            Self::Unpack => "unpack",
+        }
+    }
+
+    fn from_u8(value: u8) -> Self {
+        match value {
+            1 => Self::Connect,
+            2 => Self::Handshake,
+            3 => Self::Negotiation,
+            4 => Self::Offer,
+            5 => Self::Consent,
+            6 => Self::Download,
+            7 => Self::Unpack,
+            _ => Self::Setup,
+        }
+    }
+}
 
 fn emit(event: &str, mut data: Value) {
     if let Some(obj) = data.as_object_mut() {
@@ -143,7 +183,6 @@ struct RecvPending {
 struct RecvCtx {
     id: String,
     folder: PathBuf,
-    keys: Keys,
     host: Ipv4Addr,
     port: u16,
     local_ip: Ipv4Addr,
@@ -188,19 +227,19 @@ fn frame_text(f: net::WsFrame) -> Option<String> {
 
 async fn recv_session(ctx: RecvCtx, mut ans_rx: oneshot::Receiver<bool>, mut stop_rx: oneshot::Receiver<()>) {
     let id = ctx.id.clone();
-    let stage = Arc::new(Mutex::new("setup"));
+    let stage = Arc::new(AtomicU8::new(RxStage::Setup as u8));
     let stage_w = stage.clone();
     let result: Result<Vec<(String, PathBuf, u64)>, String> = async {
-        let set_stage = |s: &'static str| {
-            *stage_w.lock().unwrap() = s;
-            ble::olog(format!("接收阶段 -> {s}"));
+        let set_stage = |s: RxStage| {
+            stage_w.store(s as u8, Ordering::Relaxed);
+            ble::olog(format!("接收阶段 -> {}", s.as_str()));
         };
-        let cfg = net::make_client_config();
-        set_stage("connect");
+        set_stage(RxStage::Connect);
+        let cfg = net::make_client_config()?;
         let mut stream = net::tls_connect(&ctx.host.to_string(), ctx.port, cfg.clone()).await?;
-        set_stage("handshake");
+        set_stage(RxStage::Handshake);
         net::ws_connect_client(&mut stream, &ctx.host.to_string(), ctx.port).await?;
-        set_stage("negotiation");
+        set_stage(RxStage::Negotiation);
 
         // 局域网测速端口（port + 1）
         let udp_sock = if ctx.port < 65535 {
@@ -309,7 +348,7 @@ async fn recv_session(ctx: RecvCtx, mut ans_rx: oneshot::Receiver<bool>, mut sto
             }
         }
         let req = pending.ok_or("未收到 sendRequest")?;
-        set_stage("offer");
+        set_stage(RxStage::Offer);
         let payload = &req.payload;
         let task_id = json_str(payload, "id").ok_or("sendRequest 缺少任务 ID")?;
         if task_id.is_empty() || task_id.len() > 256 {
@@ -342,7 +381,7 @@ async fn recv_session(ctx: RecvCtx, mut ans_rx: oneshot::Receiver<bool>, mut sto
                 "files": files_ui,
             }),
         );
-        set_stage("consent");
+        set_stage(RxStage::Consent);
         let accepted = tokio::select! {
             r = &mut ans_rx => matches!(r, Ok(true)),
             _ = &mut stop_rx => false,
@@ -367,8 +406,8 @@ async fn recv_session(ctx: RecvCtx, mut ans_rx: oneshot::Receiver<bool>, mut sto
         net::write_ws_text(&mut stream, &wire::wire("ack", req.index, "sendRequest", None), false).await?;
 
         // 下载 ZIP
-        set_stage("download");
-        let cfg2 = net::make_client_config();
+        set_stage(RxStage::Download);
+        let cfg2 = net::make_client_config()?;
         let mut dl = net::tls_connect(&ctx.host.to_string(), ctx.port, cfg2).await?;
         let req_text = format!(
             "GET /download?taskId={} HTTP/1.1\r\nHost: {}:{}\r\nConnection: close\r\n\r\n",
@@ -424,7 +463,7 @@ async fn recv_session(ctx: RecvCtx, mut ans_rx: oneshot::Receiver<bool>, mut sto
         }
 
         // 解压并落盘（CRC 校验）
-        set_stage("unpack");
+        set_stage(RxStage::Unpack);
         let folder_for_extract = ctx.folder.clone();
         let id_prog = id.clone();
         let tmp_path = tmp.path().to_path_buf();
@@ -472,10 +511,11 @@ async fn recv_session(ctx: RecvCtx, mut ans_rx: oneshot::Receiver<bool>, mut sto
         }
         Err(reason) => {
             ctx.server.notify(b"3");
-            let st = *stage.lock().unwrap();
+            let st = RxStage::from_u8(stage.load(Ordering::Relaxed));
+            let stage_name = st.as_str();
             let shown = if reason == "__declined__" { "已拒绝或超时" } else { reason.as_str() };
-            ble::olog(format!("接收失败 stage={st} reason={shown}"));
-            emit("lost", json!({"id": id, "reason": shown, "rxStage": st}));
+            ble::olog(format!("接收失败 stage={stage_name} reason={shown}"));
+            emit("lost", json!({"id": id, "reason": shown, "rxStage": stage_name}));
         }
     }
 }
@@ -546,7 +586,6 @@ async fn handle_out_conn(
     total_files: usize,
     first_name: String,
     mime: String,
-    peer_name: String,
 ) {
     let Ok(remote) = tcp.peer_addr() else { return };
     let std::net::IpAddr::V4(remote_ip) = remote.ip() else {
@@ -820,7 +859,6 @@ async fn send_session(
             let total_files = ctx.count;
             let first_name = ctx.first_name.clone();
             let mime = ctx.mime.clone();
-            let peer_name = ctx.peer_name.clone();
             let task = tokio::spawn(async move {
                 loop {
                     match listener.accept().await {
@@ -829,9 +867,8 @@ async fn send_session(
                             let sh = shared.clone();
                             let fnm = first_name.clone();
                             let mm = mime.clone();
-                            let pn = peer_name.clone();
                             tokio::spawn(async move {
-                                handle_out_conn(tcp, acc, sh, total_files, fnm, mm, pn).await;
+                                handle_out_conn(tcp, acc, sh, total_files, fnm, mm).await;
                             });
                         }
                         Err(_) => break,
@@ -954,7 +991,6 @@ struct SendCtx {
     total: u64,
     first_name: String,
     mime: String,
-    peer_name: String,
 }
 
 // ---------------- 主循环 ----------------
@@ -1136,7 +1172,7 @@ async fn main() {
                             continue;
                         }
                         // 第二条写：局域网地址与端口
-                        let Some(mut pending) = recv_pending.take() else {
+                        let Some(pending) = recv_pending.take() else {
                             server.notify(b"3");
                             continue;
                         };
@@ -1174,7 +1210,6 @@ async fn main() {
                         let ctx = RecvCtx {
                             id: id.clone(),
                             folder: folder.clone(),
-                            keys: pending.keys,
                             host: host_ip,
                             port,
                             local_ip,
@@ -1312,7 +1347,6 @@ async fn main() {
                             total,
                             first_name,
                             mime,
-                            peer_name: peer.name,
                         };
                         active = Some(Active { id, kind: ActiveKind::Send, answer: None, stop: Some(stop_tx) });
                         tasks.spawn(async move {

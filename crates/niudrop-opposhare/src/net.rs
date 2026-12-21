@@ -11,13 +11,20 @@ use tokio_rustls::TlsConnector;
 
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
+#[allow(deprecated)] // ring provider lacks post-quantum KX,但不影响局域网自签 TLS
+fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
 pub fn make_server_config() -> Result<Arc<ServerConfig>, String> {
     let rcgen::CertifiedKey { cert, key_pair } =
         rcgen::generate_simple_self_signed(vec!["NiuDrop".to_string()])
             .map_err(|e| format!("生成 TLS 证书失败: {e}"))?;
     let cert_der: CertificateDer<'static> = cert.der().clone();
     let key_der = PrivatePkcs8KeyDer::from(key_pair.serialize_der());
-    let cfg = ServerConfig::builder()
+    let cfg = ServerConfig::builder_with_provider(crypto_provider())
+        .with_safe_default_protocol_versions()
+        .map_err(|e| format!("创建 TLS 协议版本失败: {e}"))?
         .with_no_client_auth()
         .with_single_cert(vec![cert_der], key_der.into())
         .map_err(|e| format!("创建 TLS 服务配置失败: {e}"))?;
@@ -72,12 +79,14 @@ impl ServerCertVerifier for NoVerify {
     }
 }
 
-pub fn make_client_config() -> Arc<ClientConfig> {
-    let cfg = ClientConfig::builder()
+pub fn make_client_config() -> Result<Arc<ClientConfig>, String> {
+    let cfg = ClientConfig::builder_with_provider(crypto_provider())
+        .with_safe_default_protocol_versions()
+        .map_err(|e| format!("创建 TLS 协议版本失败: {e}"))?
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(NoVerify))
         .with_no_client_auth();
-    Arc::new(cfg)
+    Ok(Arc::new(cfg))
 }
 
 pub async fn tls_connect(
@@ -127,8 +136,6 @@ pub async fn read_http_head<S: AsyncRead + Unpin>(
 
 #[derive(Debug, Clone)]
 pub struct HttpRequest {
-    pub method: String,
-    pub target: String,
     pub path: String,
     pub query: Vec<(String, String)>,
     pub headers: Vec<(String, String)>,
@@ -172,11 +179,11 @@ pub fn parse_http_head(head: &[u8]) -> Result<HttpRequest, String> {
     let mut lines = text.split("\r\n");
     let first = lines.next().ok_or("空 HTTP 请求")?;
     let mut it = first.split_whitespace();
-    let method = it.next().ok_or("缺少 HTTP 方法")?.to_string();
-    let target = it.next().ok_or("缺少 HTTP 路径")?.to_string();
+    let _method = it.next().ok_or("缺少 HTTP 方法")?;
+    let target = it.next().ok_or("缺少 HTTP 路径")?;
     let (path, qs) = match target.split_once('?') {
         Some((p, q)) => (p.to_string(), q),
-        None => (target.clone(), ""),
+        None => (target.to_string(), ""),
     };
     let query = qs
         .split('&')
@@ -196,8 +203,6 @@ pub fn parse_http_head(head: &[u8]) -> Result<HttpRequest, String> {
         }
     }
     Ok(HttpRequest {
-        method,
-        target,
         path,
         query,
         headers,

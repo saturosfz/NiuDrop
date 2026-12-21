@@ -1,6 +1,21 @@
 use crate::*;
 use super::*;
 
+fn short_pc_name() -> Option<&'static str> {
+    static SHORT_PC_NAME: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    SHORT_PC_NAME
+        .get_or_init(|| {
+            std::env::var("COMPUTERNAME")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| {
+                    let n = s.chars().count();
+                    n > 0 && n < 8
+                })
+        })
+        .as_deref()
+}
+
 impl NiuDrop {
     pub(crate) fn transfer_page(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let hw_on = self.settings.huawei;
@@ -9,13 +24,7 @@ impl NiuDrop {
         let hw_status = self.hw_status.clone();
         let mi_status = self.mi_status.clone();
         let op_status = self.op_status.clone();
-        let short_pc_name = std::env::var("COMPUTERNAME")
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| {
-                let n = s.chars().count();
-                n > 0 && n < 8
-            });
+        let short_pc_name = short_pc_name();
         let ip = self.ip.map(|i| i.to_string()).unwrap_or_else(|| "无".into());
         let mi_account = xiaomi_account_label();
         let mi_signed = xiaomi_login::signed_in();
@@ -311,7 +320,7 @@ impl NiuDrop {
                             .child("同一局域网并打开蓝牙；手机互传里选择电脑，首次需在手机上确认"),
                     )
                     .when(short_pc_name.is_some(), |card| {
-                        let pc = short_pc_name.clone().unwrap_or_default();
+                        let pc = short_pc_name.unwrap_or_default();
                         card.child(
                             div()
                                 .text_size(px(11.5))

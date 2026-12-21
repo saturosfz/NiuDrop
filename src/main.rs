@@ -110,6 +110,20 @@ fn tag_proto(tag: u8) -> &'static str {
     }
 }
 
+fn rx_stage_label(stage: &str) -> &str {
+    match stage {
+        "setup" => "初始化",
+        "connect" => "连接手机",
+        "handshake" => "TLS 握手",
+        "negotiation" => "建立通道",
+        "offer" => "读取发送请求",
+        "consent" => "等待确认",
+        "download" => "下载数据",
+        "unpack" => "解压文件",
+        _ => stage,
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
     Home,
@@ -1116,7 +1130,7 @@ impl NiuDrop {
                     }
                     let reason = v["reason"].as_str().unwrap_or("");
                     self.notice = match v["rxStage"].as_str().filter(|s| !s.is_empty()) {
-                        Some(stage) => format!("传输取消或中断（{stage}）: {reason}"),
+                        Some(stage) => format!("传输取消或中断（{}）: {reason}", rx_stage_label(stage)),
                         None => format!("传输取消或中断: {reason}"),
                     };
                 }
