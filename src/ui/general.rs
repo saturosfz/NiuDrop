@@ -9,6 +9,8 @@ impl NiuDrop {
                 let defaults = self.settings.default_devices.clone();
         let folder_display = self.folder_edit.read(cx).text.clone();
         let sort_on = self.settings.sort_files;
+        let start_with_windows = self.settings.start_with_windows;
+        let start_hidden = self.settings.start_hidden;
 
         // 可添加的默认发送设备：已发现且尚未加入默认列表的
         let available: Vec<(String, String)> = self
@@ -50,8 +52,97 @@ impl NiuDrop {
                     .text_size(px(15.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("常规"),
-            )
-            .child(
+            );
+
+        // 启动选项：启动后隐藏窗口在左，开机启动在右，放在常规页最上边
+        col = col.child(
+            div()
+                .w_full()
+                .rounded(px(12.))
+                .border_1()
+                .border_color(rgb(LINE))
+                .px(px(14.))
+                .py(px(12.))
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_size(px(13.))
+                                .text_color(rgb(FG))
+                                .child("启动后隐藏窗口"),
+                        )
+                        .child(
+                            div()
+                                .id("sw-start-hidden")
+                                .cursor_pointer()
+                                .child(toggle_switch(start_hidden))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.settings.start_hidden = !this.settings.start_hidden;
+                                    save_settings(&this.settings);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            div()
+                                .w(px(14.))
+                                .text_size(px(12.))
+                                .text_color(rgb(MUTED))
+                                .child(if start_hidden { "开" } else { "关" }),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_size(px(13.))
+                                .text_color(rgb(FG))
+                                .child("开机启动"),
+                        )
+                        .child(
+                            div()
+                                .id("sw-autostart")
+                                .cursor_pointer()
+                                .child(toggle_switch(start_with_windows))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let next = !this.settings.start_with_windows;
+                                    match set_autostart(next) {
+                                        Ok(()) => {
+                                            this.settings.start_with_windows = next;
+                                            save_settings(&this.settings);
+                                        }
+                                        Err(e) => {
+                                            this.notice = format!("开机启动设置失败: {e}");
+                                        }
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            div()
+                                .w(px(14.))
+                                .text_size(px(12.))
+                                .text_color(rgb(MUTED))
+                                .child(if start_with_windows { "开" } else { "关" }),
+                        ),
+                ),
+        );
+
+        col = col.child(
                 div()
                     .w_full()
                     .rounded(px(12.))
@@ -126,14 +217,23 @@ impl NiuDrop {
                                         save_settings(&this.settings);
                                         this.stop_huawei();
                                         this.stop_xiaomi();
+                                        this.stop_oppo();
                                         this.hw_child = None;
                                         this.mi_child = None;
+                                        this.op_child = None;
                                         this.apply_transfer_switches(cx);
                                         this.saved_at = Some(std::time::Instant::now());
                                         this.notice = "设置已保存".into();
                                         cx.notify();
                                     })),
                             ),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .text_size(px(11.))
+                            .text_color(rgb(MUTED))
+                            .child("澎湃OS 小米互传分享面板固定显示“我的笔记本”；自定义名称对华为分享、OPPO 互传生效。"),
                     )
                     .child(
                         div()
@@ -337,6 +437,7 @@ impl NiuDrop {
                     move |this, _, _window, cx| {
                         this.settings.dock_edge = side.to_string();
                         save_settings(&this.settings);
+                        this.float_preview_at = Some(std::time::Instant::now());
                         cx.notify();
                     },
                 )));
@@ -561,6 +662,15 @@ impl NiuDrop {
                         )),
                     ),
             );
+            if default_peer.is_none() && id.starts_with("mlx:") {
+                dev_card = dev_card.child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(MUTED))
+                        .w_full()
+                        .child("小米手机首次开机若未显示，请先在手机上打开一次小米互传分享面板。"),
+                );
+            }
         } else {
             dev_card = dev_card.child(
                 div()

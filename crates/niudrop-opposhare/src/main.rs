@@ -793,7 +793,7 @@ async fn send_session(
             "isFast": 0,
             "number": keys.encrypt(&ctx.count.to_string())?,
             "type": keys.encrypt(&ctx.mime)?,
-            "device_name": keys.encrypt(&host_name())?,
+            "device_name": keys.encrypt(&ctx.device_name)?,
             "random_code": keys.encrypt("")?,
         });
         conn.write(wire::compact(&initial).as_bytes())?;
@@ -991,6 +991,7 @@ struct SendCtx {
     total: u64,
     first_name: String,
     mime: String,
+    device_name: String,
 }
 
 // ---------------- 主循环 ----------------
@@ -1020,6 +1021,7 @@ async fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut folder = dirs_fallback_downloads();
     let mut preferred_ip: Option<Ipv4Addr> = None;
+    let mut device_name: Option<String> = None;
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -1031,10 +1033,17 @@ async fn main() {
                 preferred_ip = args[i + 1].parse().ok();
                 i += 2;
             }
+            "--name" if i + 1 < args.len() => {
+                let name = args[i + 1].trim();
+                if !name.is_empty() {
+                    device_name = Some(name.to_string());
+                }
+                i += 2;
+            }
             _ => i += 1,
         }
     }
-    let host = host_name();
+    let host = device_name.unwrap_or_else(host_name);
     let short_name: String = if host.chars().count() > 8 {
         host.chars().take(8).collect()
     } else {
@@ -1347,6 +1356,7 @@ async fn main() {
                             total,
                             first_name,
                             mime,
+                            device_name: host.clone(),
                         };
                         active = Some(Active { id, kind: ActiveKind::Send, answer: None, stop: Some(stop_tx) });
                         tasks.spawn(async move {

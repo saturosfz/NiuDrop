@@ -160,6 +160,10 @@ struct Settings {
     sort_files: bool,
     /// 发送/接收完成提示音
     sound: bool,
+    /// 开机启动
+    start_with_windows: bool,
+    /// 启动后隐藏窗口到托盘
+    start_hidden: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -179,6 +183,8 @@ impl Default for Settings {
             keep_file_time: false,
             sort_files: false,
             sound: true,
+            start_with_windows: false,
+            start_hidden: false,
         }
     }
 }
@@ -358,15 +364,55 @@ fn save_settings(s: &Settings) {
     }
 }
 
+#[cfg(windows)]
+fn set_autostart(enabled: bool) -> Result<(), String> {
+    use windows_sys::Win32::System::Registry::{
+        RegDeleteKeyValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ,
+    };
+    let sub = wide(r"Software\Microsoft\Windows\CurrentVersion\Run");
+    let name = wide("NiuDrop");
+    unsafe {
+        if enabled {
+            let exe = std::env::current_exe().map_err(|e| format!("无法获取程序路径: {e}"))?;
+            let cmd = format!("\"{}\"", exe.display());
+            let value = wide(&cmd);
+            let err = RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                sub.as_ptr(),
+                name.as_ptr(),
+                REG_SZ,
+                value.as_ptr() as *const _,
+                (value.len() * 2) as u32,
+            );
+            if err != 0 {
+                return Err(format!("写入开机启动注册表失败: {err}"));
+            }
+        } else {
+            let err = RegDeleteKeyValueW(HKEY_CURRENT_USER, sub.as_ptr(), name.as_ptr());
+            if err != 0 && err != 2 {
+                return Err(format!("删除开机启动注册表失败: {err}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn set_autostart(_enabled: bool) -> Result<(), String> {
+    Ok(())
+}
+
 fn local_ipv4() -> Option<Ipv4Addr> {
     let s = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
     if s.connect("8.8.8.8:80").is_err() {
         let _ = s.connect("223.5.5.5:80");
     }
-    match s.local_addr().ok()? {
-        std::net::SocketAddr::V4(v4) => Some(*v4.ip()),
-        _ => None,
-    }
+    let ip = match s.local_addr().ok()? {
+        std::net::SocketAddr::V4(v4) => *v4.ip(),
+        _ => return None,
+    };
+    // 开机早期网络尚未就绪时 connect 可能失败并留下 0.0.0.0，不能当作有效局域网地址交给 worker。
+    (!ip.is_unspecified() && !ip.is_loopback() && !ip.is_link_local()).then_some(ip)
 }
 
 /// 选择接收文件夹（Windows 原生文件夹选择框）
@@ -517,6 +563,8 @@ struct NiuDrop {
     large_confirm: Option<(String, String, Vec<String>, usize)>,
     /// 是否已阻止系统睡眠（传输进行中）
     keep_awake: bool,
+    /// 设置停靠位置时，让悬浮窗预览到对应位置
+    float_preview_at: Option<std::time::Instant>,
 }
 
 /// 单文件超过此大小发送前提示确认（FAT32 存储等无法保存 >4GB 的单个文件）
@@ -636,6 +684,32 @@ impl NiuDrop {
             let _ = c.kill();
             let _ = c.wait();
         }
+    }
+
+    /// 开机自启时系统网络可能还没就绪；运行期间 DHCP / 网卡切换也会更换 IPv4。
+    /// 发现地址变化后重启互传 worker，避免它们一直绑在旧地址或 0.0.0.0 上。
+    fn sync_local_ip(&mut self, cx: &mut Context<Self>) {
+        let fresh = local_ipv4();
+        if fresh == self.ip {
+            return;
+        }
+        let Some(fresh) = fresh else {
+            return;
+        };
+        self.ip = Some(fresh);
+        self.stop_huawei();
+        self.stop_xiaomi();
+        self.stop_oppo();
+        self.hw_child = None;
+        self.hw_in = None;
+        self.mi_child = None;
+        self.mi_in = None;
+        self.op_child = None;
+        self.op_in = None;
+        self.hw_last_try = None;
+        self.mi_last_try = None;
+        self.op_last_try = None;
+        cx.notify();
     }
 
     fn start_huawei(&mut self, cx: &mut Context<Self>) {
@@ -932,6 +1006,7 @@ impl NiuDrop {
     }
 
     fn pump(&mut self, cx: &mut Context<Self>) {
+        self.sync_local_ip(cx);
         while let Ok((tag, v)) = self.rx.try_recv() {
             let event = v["event"].as_str().unwrap_or("");
             match event {
@@ -1709,6 +1784,9 @@ fn main() {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
     let settings = load_settings();
+    if settings.start_with_windows {
+        let _ = set_autostart(true);
+    }
     migrate_legacy_data();
     let (tx, rx) = channel::<(u8, Value)>();
     // 启动后后台检查 GitHub Release 是否有新版本（有则顶部弹出更新提示条）
@@ -1760,6 +1838,9 @@ fn main() {
                     if let Some(h) = winfloat::hwnd_of(window) {
                         tray::set_main(h);
                         tray::start();
+                    }
+                    if settings_main.start_hidden {
+                        tray::hide_main();
                     }
                     window.on_window_should_close(cx, |_window, _cx| {
                         if tray::is_quitting() {
@@ -1823,6 +1904,7 @@ fn main() {
                         send_retried: false,
                         large_confirm: None,
                         keep_awake: false,
+                        float_preview_at: None,
                     };
                     if app.settings.huawei {
                         app.start_huawei(cx);
@@ -1964,6 +2046,7 @@ struct FloatView {
     app: gpui::Entity<NiuDrop>,
     hwnd: isize,
     shown: bool,
+    shown_edge: String,
     hold_since: Option<std::time::Instant>,
 }
 
@@ -1994,6 +2077,7 @@ impl FloatView {
             app,
             hwnd,
             shown: false,
+            shown_edge: String::new(),
             hold_since: None,
         }
     }
@@ -2002,36 +2086,52 @@ impl FloatView {
         if self.hwnd == 0 {
             return;
         }
-        let (enabled, edge, transfer) = {
+        let (enabled, edge, transfer, previewing) = {
             let a = self.app.read(cx);
             (
                 a.settings.drag_float,
                 a.settings.dock_edge.clone(),
                 a.send_active || a.incoming.is_some(),
+                a.float_preview_at
+                    .map(|t| t.elapsed() < Duration::from_millis(1600))
+                    .unwrap_or(false),
             )
         };
         if !enabled && !transfer {
             if self.shown {
                 winfloat::hide(self.hwnd);
                 self.shown = false;
+                self.shown_edge.clear();
             }
             self.hold_since = None;
             return;
         }
         if transfer {
             self.hold_since = None;
-            if !self.shown {
+            if !self.shown || self.shown_edge != edge {
                 winfloat::show(self.hwnd, &edge, FLOAT_W, FLOAT_H);
                 self.shown = true;
+                self.shown_edge = edge;
+                cx.notify();
             }
-            cx.notify();
+            return;
+        }
+        if previewing {
+            self.hold_since = None;
+            if !self.shown || self.shown_edge != edge {
+                winfloat::show(self.hwnd, &edge, FLOAT_W, FLOAT_H);
+                self.shown = true;
+                self.shown_edge = edge;
+                cx.notify();
+            }
             return;
         }
         if winfloat::is_dragging() || std::env::var_os("NIUDROP_FLOAT_DEMO").is_some() {
             let since = *self.hold_since.get_or_insert_with(std::time::Instant::now);
-            if !self.shown && since.elapsed() >= Duration::from_millis(280) {
+            if (!self.shown || self.shown_edge != edge) && since.elapsed() >= Duration::from_millis(280) {
                 winfloat::show(self.hwnd, &edge, FLOAT_W, FLOAT_H);
                 self.shown = true;
+                self.shown_edge = edge;
                 cx.notify();
             }
         } else {
@@ -2039,6 +2139,7 @@ impl FloatView {
             if self.shown {
                 winfloat::hide(self.hwnd);
                 self.shown = false;
+                self.shown_edge.clear();
             }
         }
     }
