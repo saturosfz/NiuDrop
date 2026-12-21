@@ -253,14 +253,14 @@ impl NiuDrop {
                                             .text_size(px(11.5))
                                             .text_color(rgb(MUTED))
                                             .w_full()
-                                            .child("遵循 GNU Affero 通用公共许可证第 3 版 (AGPL-3.0)。"),
+                                            .child("遵循 MIT + NO CLAUDE 许可证 1.0 (MITNC-1.0)。"),
                                     ),
                             )
                             .child(
                                 chip_button(("btn-license", 1), "查看许可证").on_click(cx.listener(
                                     |this, _, _, cx| {
                                         let mut notice = String::new();
-                                        show_license_file("LICENSE-AGPL-3.0.txt", LICENSE_TEXT, &mut notice);
+                                        show_license_file("LICENSE-MITNC-1.0.txt", LICENSE_TEXT, &mut notice);
                                         this.notice = notice;
                                         cx.notify();
                                     },

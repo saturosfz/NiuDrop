@@ -12,7 +12,7 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-license = "AGPL-3.0-only"
+# 许可证见仓库根目录 LICENSE（MITNC-1.0）；各 crate 若源自 GPL 项目则在其自身清单中单独声明。
 
 [workspace.dependencies]
 base64 = "0.22"
@@ -63,6 +63,7 @@ niudrop-transfer = { path = "crates/niudrop-transfer" }
 name = "niudrop"
 version = "0.2.7"
 edition = "2024"
+license-file = "LICENSE"
 
 [[bin]]
 name = "NiuDrop"

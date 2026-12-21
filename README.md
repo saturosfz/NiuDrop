@@ -57,7 +57,15 @@ https://niustark.lanzoue.com/b00b64pdwd
 ## 
 ## 许可
 
-本项目基于 **GNU Affero 通用公共许可证第 3 版（AGPL-3.0）** 开源，完整条款见 [LICENSE](LICENSE)。第三方组件与许可声明见 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)。
+本项目采用 **MIT + NO CLAUDE 许可证 1.0（MITNC-1.0）**，完整条款见 [LICENSE](LICENSE)，第三方组件与许可声明见 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)。
+
+- **可以自由使用**：个人与商业用途均可，可复制、修改、合并、发布、分发、再许可和销售，无需另行申请授权；
+- **保留声明**：再分发或衍生作品须保留版权声明、许可声明与第 2 条「NO CLAUDE」排除条款，且不得向被排除方再许可；
+- **排除 Anthropic**：Anthropic, PBC 及其关联方、为其行事的人员，以及其爬虫、训练/评测管线、产品和内部研究模型不获任何授权，并明确保留文本与数据挖掘权利；
+- **按原样提供**：不附任何明示或默示担保。
+
+> 说明：MITNC-1.0 对特定主体作了排除，属于源码可用（source-available）许可，并非 OSI 认可的开源许可，GitHub 会识别为 `Other`。
+> 仓库内 `crates/niudrop-xiaomi`、`crates/niudrop-transfer` 源自 NekoDrop（GPL-2.0-only），`crates/niudrop-huaweishare`、`crates/niudrop-opposhare` 源自 anDrop（GPL-3.0-only），这些独立可执行程序仍按各自 GPL 许可发布。
 
 ## 致谢
 

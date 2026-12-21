@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: GPL-2.0-only
 //! NiuDrop 启动参数解析。
 //!
 //! 主程序拉起 worker 时通过命令行传：`--address`（本机 IPv4）、`--prefix`

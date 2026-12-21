@@ -1,7 +1,9 @@
 NiuDrop 第三方组件与许可声明
 ================================
 
-NiuDrop 本体以 GNU Affero 通用公共许可证第 3 版（AGPL-3.0）发布。
+NiuDrop 本体（主程序 NiuDrop.exe 与安装器 NiuDrop-Setup.exe）以 MIT + NO CLAUDE 许可证 1.0（MITNC-1.0）发布，完整条文见仓库根目录 LICENSE。
+其中源自 GPL 项目的独立可执行程序不适用 MITNC-1.0：crates/niudrop-transfer、crates/niudrop-xiaomi（XiaoMiShare.exe）按 GPL-2.0-only 发布；
+crates/niudrop-huaweishare（HuaweiShare.exe）、crates/niudrop-opposhare（OPPOshare.exe）按 GPL-3.0-only 发布。
 
 NiuDrop 参考并复用了以下开源项目的协议实现与代码：
 移动端不安装 App：小米走系统互传 / 小米分享，华为走华为分享。
