@@ -1,0 +1,44 @@
+name: Rust
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install Rust target
+      run: rustup target add x86_64-pc-windows-gnu
+
+    - name: Install MinGW linker
+      run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64
+
+    - name: Build Linux
+      run: cargo build --verbose
+
+    - name: Build Windows
+      run: cargo build --verbose --target x86_64-pc-windows-gnu
+
+    - name: Run tests (Linux)
+      run: cargo test --verbose
+
+    - name: Upload Linux artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: linux-x64
+        path: target/debug/
+
+    - name: Upload Windows artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: windows-amd64
+        path: target/x86_64-pc-windows-gnu/debug/
