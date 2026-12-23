@@ -11,34 +11,14 @@ env:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [windows-latest]
+    runs-on: ${{ matrix.os }}
 
     steps:
     - uses: actions/checkout@v4
-
-    - name: Install Rust target
-      run: rustup target add x86_64-pc-windows-gnu
-
-    - name: Install MinGW linker
-      run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64
-
-    - name: Build Linux
+    - name: Build
       run: cargo build --verbose
-
-    - name: Build Windows
-      run: cargo build --verbose --target x86_64-pc-windows-gnu
-
-    - name: Run tests (Linux)
+    - name: Run tests
       run: cargo test --verbose
-
-    - name: Upload Linux artifact
-      uses: actions/upload-artifact@v4
-      with:
-        name: linux-x64
-        path: target/debug/
-
-    - name: Upload Windows artifact
-      uses: actions/upload-artifact@v4
-      with:
-        name: windows-amd64
-        path: target/x86_64-pc-windows-gnu/debug/
