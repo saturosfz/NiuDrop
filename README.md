@@ -61,25 +61,30 @@
 https://niustark.lanzoue.com/b00b64pdwd  
 密码:9527
 ## 
+## 与 NekoDrop 的主要区别
+
+NiuDrop 复用了 NekoDrop 的小米、华为与互传联盟协议实现，但产品定位不同：**NiuDrop 不安装、不替换、也不接管任何网卡驱动或无线底层**，不下载固件，只使用 Windows 标准网络和蓝牙接口完成局域网互传。
+
+主要修改：
+- 聚焦「手机系统分享 ↔ Windows 电脑」，只保留小米互传、华为分享、互传联盟（OPPO / 一加 / 真我）三条协议
+- 重做 GPUI 桌面界面与交互：设备雷达、悬浮窗、托盘、自动检查更新、发送队列等
+- 自行实现安装器、卸载器、便携版与防火墙配置流程
+
+这样改的原因与优劣：
+- **原因**：NekoDrop 为了支持 AirDrop、Quick Share 等更多协议，需要引入用户态无线层、网卡驱动/WinUSB 与固件下载；NiuDrop 不走这条路，避免驱动签名、网卡兼容和系统稳定性风险
+- **优点**：不挑网卡型号，不需要装驱动或固件，不接管 Wi‑Fi，不会因驱动异常导致断网或蓝屏；安装卸载干净、体积更小、排查问题更简单
+- **代价**：无法支持依赖底层无线帧或网卡接管的功能（如 AirDrop/AWDL、Quick Share 等）；设备发现与传输依赖手机和电脑在同一局域网且路由器未开启客户端隔离；部分小米 HyperOS 机型首次使用前需要先在手机上打开一次小米互传分享界面
+
 ## 许可
 
-NiuDrop 是 [NekoDrop](https://github.com/zheznanohana/nekodrop) 的衍生作品：主程序 `NiuDrop.exe`、安装器 `NiuDrop-Setup.exe` 及 `crates/niudrop-transfer` 按 **GNU 通用公共许可证第 2 版（GPL-2.0-only）** 发布，完整条文见 [LICENSE](LICENSE)。
+NiuDrop 是 [NekoDrop](https://github.com/zheznanohana/nekodrop) 的衍生作品，以 **GPL-2.0-only** 发布。
 
-NiuDrop 复用了 NekoDrop（GPL-2.0-only）的大量代码与资源，并直接或间接使用了 [anDrop](https://github.com/TakeruF/androp)（GPL-3.0-only）的协议实现。各可执行程序与组件的许可如下：
+- 主程序 `NiuDrop.exe`、安装器 `NiuDrop-Setup.exe`、`XiaoMiShare.exe`：GPL-2.0-only，见 [LICENSE](LICENSE)
+- `HuaweiShare.exe`、`OPPOshare.exe`：GPL-3.0-only 独立程序，见 [LICENSE-GPL-3.0.txt](LICENSE-GPL-3.0.txt)
 
-- `NiuDrop.exe`、`NiuDrop-Setup.exe`、`crates/niudrop-transfer`：GPL-2.0-only
-- `XiaoMiShare.exe`（`crates/niudrop-xiaomi`）：GPL-2.0-only，源自 NekoDrop
-- `HuaweiShare.exe`（`crates/niudrop-huaweishare`）：GPL-3.0-only，源自 NekoDrop 的华为分享实现，其上游基于 anDrop
-- `OPPOshare.exe`（`crates/niudrop-opposhare`）：GPL-3.0-only，参考并移植自 anDrop
-
-其他许可文本：[LICENSE-GPL-3.0.txt](LICENSE-GPL-3.0.txt)、[LICENSE-APACHE-2.0.txt](LICENSE-APACHE-2.0.txt)、[LICENSE.hyperclix.txt](LICENSE.hyperclix.txt)。
-
-第三方组件、原版权归属、复用文件与修改说明见 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)；本版本对应源码获取方式见 [SOURCE.txt](SOURCE.txt) 或 [v0.3.0 源码](https://github.com/niustark/NiuDrop/tree/v0.3.0)。
-
-NiuDrop 相对上游的主要修改包括：Windows 桌面 GPUI 界面与交互、设备雷达/悬浮窗/托盘、自动检查更新、传输队列、安装器与打包流程等，具体改动见本仓库提交历史与源文件注释。
+第三方来源、原版权与修改声明见 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)，对应源码获取方式见 [SOURCE.txt](SOURCE.txt)。
 
 ## 致谢
 
-- [NekoDrop](https://github.com/zheznanohana/nekodrop)：本项目的基础衍生来源，协议实现、图标资源与界面交互均大量参考并复用其 GPL-2.0 代码
+- [NekoDrop](https://github.com/zheznanohana/nekodrop)：本项目的基础衍生来源
 - [anDrop](https://github.com/TakeruF/androp)：华为分享与互传联盟协议实现参考（GPL-3.0）
-- 感谢 Huawei Share / 小米互传 / HyperClix 相关开源协议实现与社区贡献者
