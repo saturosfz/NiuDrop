@@ -3,6 +3,15 @@ fn main() {
     println!("cargo:rerun-if-changed=assets/niu.ico");
     println!("cargo:rerun-if-changed=assets/niu_tray.ico");
     println!("cargo:rerun-if-changed=assets/niu_tray_update.ico");
+    
+    let manifest = std::path::PathBuf::from(
+        std::env::var("CARGO_MANIFEST_DIR").unwrap()
+    ).join("windows-app.manifest");
+
+    println!("cargo:rerun-if-changed={}", manifest.display());
+    println!("cargo:rustc-link-arg=/MANIFEST:EMBED");
+    println!("cargo:rustc-link-arg=/MANIFESTINPUT:{}", manifest.display());
+    
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
@@ -32,4 +41,7 @@ fn main() {
         Ok(st) => println!("cargo:warning=windres failed: {st}"),
         Err(e) => println!("cargo:warning=windres not found: {e}"),
     }
+}
+fn main() {
+
 }
