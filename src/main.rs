@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::net::Ipv4Addr;
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -42,6 +43,7 @@ const SVG_PHONE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0
 const SVG_TABLET: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><g fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="1.4" y="3" width="13.2" height="10" rx="1.6"/><path d="M6.8 11.3h2.4"/></g></svg>"##;
 const SVG_LAPTOP: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><g fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="10" height="7.4" rx="1"/><path d="M1.3 12.8h13.4"/></g></svg>"##;
 const SVG_DESKTOP: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><g fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="1.6" y="2.2" width="12.8" height="8.8" rx="1.1"/><path d="M8 11v2.6M5.2 13.8h5.6"/></g></svg>"##;
+const SVG_AIRDROP: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="20" height="20"><g fill="#000" fill-rule="evenodd"><path d="M5.78 18.09A8.6 8.6 0 1 1 14.22 18.09L13.48 16.96A7.25 7.25 0 1 0 6.52 16.96Z"/><path d="M7.23 15.86A5.95 5.95 0 1 1 12.77 15.86L12.03 14.73A4.6 4.6 0 1 0 7.97 14.73Z"/><path d="M8.68 13.63A3.3 3.3 0 1 1 11.32 13.63L10.56 12.47A1.95 1.95 0 1 0 9.44 12.47Z"/><circle cx="10" cy="10.6" r=".65"/></g></svg>"##;
 
 // ---- NekoDrop 导航/通用图标（16×16，1:1 复刻）----
 const SVG_MENU: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><g fill="none" stroke="#000" stroke-width="1.4" stroke-linecap="round"><path d="M2.6 4.2h10.8M2.6 8h10.8M2.6 11.8h10.8"/></g></svg>"##;
@@ -164,6 +166,8 @@ struct Settings {
     start_with_windows: bool,
     /// 启动后隐藏窗口到托盘
     start_hidden: bool,
+    /// 加载后自动检查新版本
+    auto_update: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -185,6 +189,7 @@ impl Default for Settings {
             sound: true,
             start_with_windows: false,
             start_hidden: false,
+            auto_update: true,
         }
     }
 }
@@ -544,6 +549,9 @@ struct NiuDrop {
     hist_tab: u8,
     show_all_history: bool,
     pending_send: Option<(String, Vec<String>)>,
+    /// 当前传输进行中时收到的发送请求，按先后顺序排队等待
+    send_queue: VecDeque<(String, String, Vec<String>)>,
+    queue_pump_scheduled: bool,
     hw_last_try: Option<std::time::Instant>,
     mi_last_try: Option<std::time::Instant>,
     op_last_try: Option<std::time::Instant>,
@@ -925,8 +933,53 @@ impl NiuDrop {
             }
             return;
         }
+        self.enqueue_send(proto, peer_id, files, cx);
+    }
+
+    /// 空闲时立即发送；传输入口被占用时进入队列，等当前任务结束自动接着发
+    fn enqueue_send(&mut self, proto: &str, peer_id: String, files: Vec<String>, cx: &mut Context<Self>) {
+        if self.send_active || self.incoming.is_some() || self.queue_pump_scheduled || !self.send_queue.is_empty() {
+            let ahead = self.send_queue.len() + usize::from(self.send_active);
+            self.send_queue.push_back((proto.to_string(), peer_id, files));
+            self.notice = format!("已加入传输队列（前面还有 {ahead} 个任务）");
+            cx.notify();
+            return;
+        }
         self.send_retried = false;
         self.dispatch_send(proto, peer_id, files, cx);
+    }
+
+    /// 当前发送/接收结束后，从队列取出下一个任务继续发送
+    fn pump_send_queue(&mut self, cx: &mut Context<Self>) {
+        if self.send_active || self.incoming.is_some() {
+            return;
+        }
+        let Some((proto, peer_id, files)) = self.send_queue.pop_front() else {
+            return;
+        };
+        self.send_retried = false;
+        self.dispatch_send(&proto, peer_id, files, cx);
+        if !self.send_queue.is_empty() {
+            self.notice.push_str(&format!("（队列剩余 {} 个任务）", self.send_queue.len()));
+        }
+    }
+
+    /// 等上一条任务的 worker 现场彻底收尾后再启动下一条，避免连发时被 worker 判 busy
+    fn schedule_pump_send_queue(&mut self, cx: &mut Context<Self>) {
+        if self.send_queue.is_empty() || self.queue_pump_scheduled {
+            return;
+        }
+        self.queue_pump_scheduled = true;
+        cx.spawn(async move |weak, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(350))
+                .await;
+            let _ = weak.update(cx, |app, cx| {
+                app.queue_pump_scheduled = false;
+                app.pump_send_queue(cx);
+            });
+        })
+        .detach();
     }
 
     /// 实际把发送命令下发给 worker（也用于自动重试）
@@ -1055,15 +1108,18 @@ impl NiuDrop {
                     }
                 }
                 "update" => {
-                    let tag = v["tag"].as_str().unwrap_or_default().to_string();
-                    let url = v["url"]
-                        .as_str()
-                        .unwrap_or("https://github.com/niustark/Niudrop/releases")
-                        .to_string();
-                    let pre = v["prerelease"].as_bool().unwrap_or(false);
-                    if !tag.is_empty() {
-                        self.update_info = Some((tag, url, pre));
-                        self.update_dismissed = false;
+                    if self.settings.auto_update {
+                        let tag = v["tag"].as_str().unwrap_or_default().to_string();
+                        let url = v["url"]
+                            .as_str()
+                            .unwrap_or("https://github.com/niustark/Niudrop/releases")
+                            .to_string();
+                        let pre = v["prerelease"].as_bool().unwrap_or(false);
+                        if !tag.is_empty() {
+                            self.update_info = Some((tag.clone(), url, pre));
+                            self.update_dismissed = false;
+                            tray::set_update_available(Some(&tag));
+                        }
                     }
                 }
                 "peer_gone" => {
@@ -1198,6 +1254,7 @@ impl NiuDrop {
                     if self.settings.sound {
                         sound::play();
                     }
+                    self.schedule_pump_send_queue(cx);
                 }
                 "lost" => {
                     if self.incoming.as_ref().is_none_or(|inc| Some(inc.id.as_str()) == v["id"].as_str() || v["id"].is_null()) {
@@ -1208,6 +1265,7 @@ impl NiuDrop {
                         Some(stage) => format!("传输取消或中断（{}）: {reason}", rx_stage_label(stage)),
                         None => format!("传输取消或中断: {reason}"),
                     };
+                    self.schedule_pump_send_queue(cx);
                 }
                 "busy" => {}
                 "send" => {
@@ -1232,6 +1290,7 @@ impl NiuDrop {
                             self.send_asking = false;
                         }
                     }
+                    let mut retrying = false;
                     let notice = match state {
                         "asking" => "等待对方确认…".into(),
                         "sending" => {
@@ -1293,6 +1352,7 @@ impl NiuDrop {
                         "failed" => {
                             let reason = v["reason"].as_str().unwrap_or("").to_string();
                             if self.try_auto_retry(&reason, cx) {
+                                retrying = true;
                                 "发送中断，1 秒后自动重试…".into()
                             } else {
                                 format!("发送失败：{}", friendly_fail_reason(&reason))
@@ -1301,6 +1361,9 @@ impl NiuDrop {
                         other => format!("发送: {other}"),
                     };
                     self.notice = notice;
+                    if state != "asking" && state != "sending" && !retrying {
+                        self.schedule_pump_send_queue(cx);
+                    }
                 }
                 "log" => {
                     let msg = v["message"].as_str().unwrap_or("").trim().to_string();
@@ -1484,6 +1547,14 @@ impl Render for NiuDrop {
             .bg(rgb(WHITE))
             .text_color(rgb(FG))
             .font_family("Microsoft YaHei UI")
+            .on_drop(cx.listener(|this, drop: &ExternalPaths, _, cx| {
+                let files: Vec<String> = drop
+                    .paths()
+                    .iter()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .collect();
+                this.send_dropped_files(files, cx);
+            }))
             .when(self.rail_open, |d| d.child(self.rail(cx)))
             .child(main_col.child(content))
     }
@@ -1789,8 +1860,8 @@ fn main() {
     }
     migrate_legacy_data();
     let (tx, rx) = channel::<(u8, Value)>();
-    // 启动后后台检查 GitHub Release 是否有新版本（有则顶部弹出更新提示条）
-    {
+    // 启用自动检查更新时，启动后后台检查 GitHub Release 是否有新版本（有则顶部提示条 + 托盘提醒）
+    if settings.auto_update {
         let tx_upd = tx.clone();
         std::thread::spawn(move || {
             if std::env::var_os("NIUDROP_UPDATE_DEMO").is_some() {
@@ -1864,6 +1935,8 @@ fn main() {
                         hist_tab: 0,
                         show_all_history: false,
                         pending_send: None,
+                        send_queue: VecDeque::new(),
+                        queue_pump_scheduled: false,
                         incoming: None,
                         notice: String::new(),
                         about_update_msg: String::new(),
@@ -2112,8 +2185,9 @@ impl FloatView {
                 winfloat::show(self.hwnd, &edge, FLOAT_W, FLOAT_H);
                 self.shown = true;
                 self.shown_edge = edge;
-                cx.notify();
             }
+            // 进度、速度和排队提示都在主应用里更新，悬浮窗需要跟着刷新
+            cx.notify();
             return;
         }
         if previewing {
@@ -2153,7 +2227,7 @@ impl Render for FloatView {
                 winfloat::setup(raw);
             }
         }
-        let (n, has_defaults, transfer, asking, peer, done, total, speed, incoming) = {
+        let (n, has_defaults, transfer, asking, peer, done, total, speed, incoming, queued) = {
             let a = self.app.read(cx);
             (
                 a.peers.len(),
@@ -2167,6 +2241,7 @@ impl Render for FloatView {
                 a.incoming.as_ref().map(|i| {
                     (i.sender.clone(), i.done, i.total, i.speed, i.state)
                 }),
+                a.send_queue.len(),
             )
         };
         let title = if has_defaults {
@@ -2188,6 +2263,12 @@ impl Render for FloatView {
             .border_color(rgb(0xd4d4dc))
             .font_family("Microsoft YaHei UI")
             .text_color(rgb(FG))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, _| {
+                    winfloat::begin_drag(this.hwnd);
+                }),
+            )
             .on_drop(cx.listener(|this, drop: &ExternalPaths, _, cx| {
                 let files: Vec<String> = drop
                     .paths()
@@ -2197,6 +2278,18 @@ impl Render for FloatView {
                 let app = this.app.clone();
                 app.update(cx, |app, cx| app.send_dropped_files(files, cx));
             }));
+        let queue_pill = move |n: usize| {
+            div()
+                .flex_none()
+                .px(px(10.))
+                .py(px(5.))
+                .rounded(px(10.))
+                .bg(rgb(0x1b1b1f))
+                .text_color(rgb(WHITE))
+                .text_size(px(12.))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .child(format!("已排队 {n} 个任务"))
+        };
         if transfer {
             let frac = if total > 0 {
                 (done as f32 / total as f32).clamp(0.0, 1.0)
@@ -2302,6 +2395,9 @@ impl Render for FloatView {
                                 .child(meta),
                         ),
                 );
+            if queued > 0 {
+                card = card.child(queue_pill(queued));
+            }
             return card;
         }
         if let Some((sender, done, total, speed, state)) = incoming {
@@ -2408,6 +2504,9 @@ impl Render for FloatView {
                                 .child(meta),
                         ),
                 );
+            if queued > 0 {
+                card = card.child(queue_pill(queued));
+            }
             return card;
         }
         card.child(
@@ -2523,6 +2622,45 @@ mod winfloat {
                 0,
                 0x0001 | 0x0002 | SWP_NOACTIVATE,
             );
+        }
+    }
+
+    /// 按住悬浮窗拖动：直接跟随鼠标移动窗口，不改动停靠边设置
+    pub fn begin_drag(hwnd: isize) {
+        if hwnd == 0 {
+            return;
+        }
+        unsafe {
+            use windows_sys::Win32::Foundation::RECT;
+            use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect;
+            let mut p = POINT { x: 0, y: 0 };
+            if GetCursorPos(&mut p) == 0 {
+                return;
+            }
+            let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            if GetWindowRect(hwnd as HWND, &mut rc) == 0 {
+                return;
+            }
+            let ox = p.x - rc.left;
+            let oy = p.y - rc.top;
+            loop {
+                if (GetAsyncKeyState(1) as u16 & 0x8000) == 0 {
+                    break;
+                }
+                if GetCursorPos(&mut p) == 0 {
+                    break;
+                }
+                SetWindowPos(
+                    hwnd as HWND,
+                    HWND_TOPMOST,
+                    p.x - ox,
+                    p.y - oy,
+                    0,
+                    0,
+                    0x0001 | SWP_NOACTIVATE,
+                );
+                std::thread::sleep(std::time::Duration::from_millis(8));
+            }
         }
     }
 
@@ -2694,6 +2832,7 @@ mod winfloat {
     pub fn setup(_hwnd: isize) {}
     pub fn place_behind(_hwnd: isize, _other: isize) {}
     pub fn hide(_hwnd: isize) {}
+    pub fn begin_drag(_hwnd: isize) {}
     pub fn show(_hwnd: isize, _edge: &str, _w: f32, _h: f32) {}
     pub fn initial_main_pos() -> (f32, f32) {
         (100.0, 100.0)
@@ -2710,7 +2849,7 @@ mod tray {
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     use windows_sys::Win32::UI::Shell::{
-        NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+        NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
         NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect, Shell_NotifyIconW,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -2724,6 +2863,8 @@ mod tray {
     static FOUND: AtomicIsize = AtomicIsize::new(0);
     static LAST_AUTOHIDE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
     static DIALOG_OPEN: AtomicBool = AtomicBool::new(false);
+    static TRAY_HWND: AtomicIsize = AtomicIsize::new(0);
+    static UPDATE_TAG: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
     const WM_TRAY: u32 = WM_APP + 1;
 
@@ -2805,6 +2946,50 @@ mod tray {
 
     pub fn set_float(hwnd: isize) {
         FLOAT_HWND.store(hwnd, Ordering::SeqCst);
+    }
+
+    /// 有可用更新时切换红点图标，并把新版本信息写入托盘悬停提示
+    pub fn set_update_available(tag: Option<&str>) {
+        if let Ok(mut g) = UPDATE_TAG.lock() {
+            *g = tag.map(str::to_string);
+        }
+        let h = TRAY_HWND.load(Ordering::SeqCst);
+        if h != 0 {
+            apply_tray_icon(h);
+        }
+    }
+
+    fn apply_tray_icon(hwnd: isize) {
+        let tag = UPDATE_TAG.lock().ok().and_then(|g| g.clone());
+        unsafe {
+            let hinst = GetModuleHandleW(std::ptr::null());
+            let res_id = if tag.is_some() { 3 } else { 2 };
+            let hicon = LoadImageW(
+                hinst,
+                res_id as PCWSTR,
+                IMAGE_ICON,
+                0,
+                0,
+                LR_DEFAULTCOLOR | LR_SHARED,
+            );
+            let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
+            nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+            nid.hWnd = hwnd as HWND;
+            nid.uID = 1;
+            nid.uFlags = NIF_ICON | NIF_TIP;
+            if !hicon.is_null() {
+                nid.hIcon = hicon;
+            }
+            let tip = match tag {
+                Some(t) => format!("NiuDrop · 发现新版本 {t}，点击查看"),
+                None => "NiuDrop".to_string(),
+            };
+            let wtip = wide(&tip);
+            for (i, ch) in wtip.iter().enumerate().take(127) {
+                nid.szTip[i] = *ch;
+            }
+            Shell_NotifyIconW(NIM_MODIFY, &nid);
+        }
     }
 
     pub fn is_quitting() -> bool {
@@ -3094,7 +3279,9 @@ mod tray {
                 for (i, ch) in tip.iter().enumerate().take(127) {
                     nid.szTip[i] = *ch;
                 }
+                TRAY_HWND.store(hwnd as isize, Ordering::SeqCst);
                 Shell_NotifyIconW(NIM_ADD, &nid);
+                apply_tray_icon(hwnd as isize);
 
                 let mut msg: MSG = std::mem::zeroed();
                 while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {

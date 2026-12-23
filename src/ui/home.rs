@@ -488,8 +488,7 @@ impl NiuDrop {
                                     .child("继续发送")
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         if let Some((proto, peer_id, files, _)) = this.large_confirm.take() {
-                                            this.send_retried = false;
-                                            this.dispatch_send(&proto, peer_id, files, cx);
+                                            this.enqueue_send(&proto, peer_id, files, cx);
                                         }
                                         cx.notify();
                                     })),
@@ -633,6 +632,9 @@ impl NiuDrop {
             .border_dashed()
             .border_color(rgb(0xd9d9df))
             .bg(rgb(WHITE))
+            .drag_over::<ExternalPaths>(|s, _p, _w, _cx| {
+                s.bg(rgb(0xd8f3e6)).border_color(rgb(0x7fd3b0))
+            })
             .px(px(10.))
             .py(px(9.))
             .flex()

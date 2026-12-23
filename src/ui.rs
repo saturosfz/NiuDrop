@@ -273,11 +273,7 @@ impl NiuDrop {
                         })),
                 )
             })
-            .child(device_svg(
-                host_kind(&self.settings.device_icon),
-                16.,
-                0x3a3a40,
-            ))
+            .child(nav_svg(SVG_AIRDROP, 16., 0x3a3a40))
             .child(
                 div()
                     .text_size(px(14.))

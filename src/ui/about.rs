@@ -4,6 +4,7 @@ use super::*;
 impl NiuDrop {
     pub(crate) fn about_page(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let about_msg = self.about_update_msg.clone();
+        let auto_update = self.settings.auto_update;
         let has_new_update = self.update_info.as_ref().is_some_and(|(tag, _, _)| {
             version_gt(tag.trim_start_matches(['v', 'V']), env!("CARGO_PKG_VERSION"))
         });
@@ -61,49 +62,100 @@ impl NiuDrop {
                                     .gap(px(2.))
                                     .child(
                                         div()
+                                            .w_full()
+                                            .h(px(22.))
                                             .flex()
                                             .flex_row()
                                             .items_center()
-                                            .gap(px(6.))
+                                            .justify_between()
                                             .child(
                                                 div()
-                                                    .text_size(px(15.))
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .child("NiuDrop"),
+                                                    .h(px(22.))
+                                                    .flex()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .gap(px(6.))
+                                                    .child(
+                                                        div()
+                                                            .h(px(22.))
+                                                            .flex()
+                                                            .items_center()
+                                                            .text_size(px(15.))
+                                                            .font_weight(FontWeight::SEMIBOLD)
+                                                            .child("NiuDrop"),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .h(px(22.))
+                                                            .flex()
+                                                            .items_center()
+                                                            .text_size(px(12.))
+                                                            .text_color(rgb(MUTED))
+                                                            .child("牛投"),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .h(px(22.))
+                                                            .flex()
+                                                            .items_center()
+                                                            .text_size(px(11.5))
+                                                            .text_color(rgb(MUTED))
+                                                            .child(env!("CARGO_PKG_VERSION")),
+                                                    ),
                                             )
                                             .child(
                                                 div()
-                                                    .text_size(px(12.))
-                                                    .text_color(rgb(MUTED))
-                                                    .child("牛投"),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_size(px(11.5))
-                                                    .text_color(rgb(MUTED))
-                                                    .child(env!("CARGO_PKG_VERSION")),
+                                                    .h(px(22.))
+                                                    .flex()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .gap(px(8.))
+                                                    .child(
+                                                        div()
+                                                            .h(px(22.))
+                                                            .flex()
+                                                            .items_center()
+                                                            .flex_none()
+                                                            .text_size(px(12.))
+                                                            .text_color(rgb(0x3a3a40))
+                                                            .child("自动检查更新"),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .id("sw-auto-update")
+                                                            .h(px(22.))
+                                                            .flex()
+                                                            .items_center()
+                                                            .cursor_pointer()
+                                                            .child(toggle_switch(auto_update))
+                                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                                let next = !this.settings.auto_update;
+                                                                this.settings.auto_update = next;
+                                                                save_settings(&this.settings);
+                                                                if next {
+                                                                    this.update_dismissed = false;
+                                                                    this.about_update_msg = "已开启自动检查更新，正在检查…".into();
+                                                                    spawn_update_check(this.tx.clone(), true);
+                                                                } else {
+                                                                    this.update_info = None;
+                                                                    this.update_dismissed = false;
+                                                                    this.about_update_msg = "已关闭自动检查更新".into();
+                                                                    tray::set_update_available(None);
+                                                                }
+                                                                cx.notify();
+                                                            })),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .h(px(22.))
+                                                            .flex()
+                                                            .items_center()
+                                                            .w(px(14.))
+                                                            .text_size(px(12.))
+                                                            .text_color(rgb(MUTED))
+                                                            .child(if auto_update { "开" } else { "关" }),
+                                                    ),
                                             ),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("btn-update")
-                                            .self_start()
-                                            .h(px(28.))
-                                            .px(px(14.))
-                                            .mt(px(4.))
-                                            .flex()
-                                            .items_center()
-                                            .rounded(px(8.))
-                                            .bg(rgb(0x2c2c33))
-                                            .text_color(rgb(WHITE))
-                                            .text_size(px(12.5))
-                                            .cursor_pointer()
-                                            .child("检查更新")
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.about_update_msg = "正在检查更新…".into();
-                                                spawn_update_check(this.tx.clone(), true);
-                                                cx.notify();
-                                            })),
                                     ),
                             ),
                     )

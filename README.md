@@ -6,6 +6,12 @@
 - 华为：华为分享
 - OPPO / 一加 / 真我：互传联盟（试验性）
 
+![九宫格.webp](https://img.9niu.top/file/1797599541994_九宫格.webp)
+![发送.webp](https://img.9niu.top/file/1797599547496_发送.webp)
+![接收.webp](https://img.9niu.top/file/1797599546645_接收.webp)
+
+
+
 ## 主要功能
 
 ### 双向互传
