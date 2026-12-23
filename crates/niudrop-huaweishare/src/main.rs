@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Derived from anDrop (https://github.com/TakeruF/androp) via NekoDrop, GPL-3.0-only; adapted for NiuDrop.
 //! Standalone worker: only JSON Lines crosses the desktop process boundary.
 use niudrop_huaweishare::{
     discovery::{self, Net, Peer, MULTICAST, PORT},

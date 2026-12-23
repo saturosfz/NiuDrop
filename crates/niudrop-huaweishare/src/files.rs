@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Derived from anDrop (https://github.com/TakeruF/androp) via NekoDrop, GPL-3.0-only; adapted for NiuDrop.
 //! Files on this PC: what may be sent, and received files until all are there.
 use crate::{
     dfile::{MAX_FILE, MAX_FILES},

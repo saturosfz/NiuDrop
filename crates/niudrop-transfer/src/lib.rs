@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Derived from NekoDrop (https://github.com/zheznanohana/nekodrop), GPL-2.0-only; adapted for NiuDrop.
 //! Shared transfer primitives for NekoDrop protocols.
 pub mod atomic;
 pub mod disk;

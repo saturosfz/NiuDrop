@@ -305,14 +305,14 @@ impl NiuDrop {
                                             .text_size(px(11.5))
                                             .text_color(rgb(MUTED))
                                             .w_full()
-                                            .child("遵循 MIT + NO CLAUDE 许可证 1.0 (MITNC-1.0)。"),
+                                            .child("主程序遵循 GNU 通用公共许可证第 2 版（GPL-2.0-only）。"),
                                     ),
                             )
                             .child(
                                 chip_button(("btn-license", 1), "查看许可证").on_click(cx.listener(
                                     |this, _, _, cx| {
                                         let mut notice = String::new();
-                                        show_license_file("LICENSE-MITNC-1.0.txt", LICENSE_TEXT, &mut notice);
+                                        show_license_file("LICENSE-GPL-2.0.txt", LICENSE_TEXT, &mut notice);
                                         this.notice = notice;
                                         cx.notify();
                                     },
@@ -371,7 +371,7 @@ impl NiuDrop {
                     .text_size(px(11.5))
                     .text_color(rgb(MUTED))
                     .w_full()
-                    .child("协议实现参考 NekoDrop（GPL-2.0 / 华为分享部分 GPL-3.0，来自 anDrop）。移动端不装 App：小米走系统互传 / 小米分享，华为走华为分享。"),
+                    .child("NiuDrop 是 NekoDrop 的衍生作品（GPL-2.0）；华为分享与互传联盟部分源自 anDrop（GPL-3.0）。完整许可文本见安装目录 LICENSE、LICENSE-GPL-3.0.txt 与 THIRD-PARTY-NOTICES.txt。移动端不装 App：小米走系统互传 / 小米分享，华为走华为分享。"),
             )
     }
 }

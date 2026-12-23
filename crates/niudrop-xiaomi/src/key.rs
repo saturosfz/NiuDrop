@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Derived from NekoDrop (https://github.com/zheznanohana/nekodrop), GPL-2.0-only; adapted for NiuDrop.
 //! ShareMe QR control channel. The legacy cipher is a wire requirement, not a
 //! sender identity or an integrity guarantee. Always obtain user consent.
 use super::*;

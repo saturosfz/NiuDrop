@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Derived from anDrop (https://github.com/TakeruF/androp) via NekoDrop, GPL-3.0-only; adapted for NiuDrop.
 //! DFile over TCP: the encrypted file channel.
 use crate::{
     files::{Outgoing, Staged},

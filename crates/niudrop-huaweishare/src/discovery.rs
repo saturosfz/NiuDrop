@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Derived from anDrop (https://github.com/TakeruF/androp) via NekoDrop, GPL-3.0-only; adapted for NiuDrop.
 //! CoAP datagrams on UDP 5684: who is around and on which port they listen.
 use crate::wire::{bad, json, random};
 use serde_json::{json, Value};

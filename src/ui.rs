@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// UI helpers and styling adapted from NekoDrop (https://github.com/zheznanohana/nekodrop), GPL-2.0-only; modified for NiuDrop.
 mod about;
 mod general;
 mod home;

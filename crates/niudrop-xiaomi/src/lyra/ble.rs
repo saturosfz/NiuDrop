@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Derived from NekoDrop (https://github.com/zheznanohana/nekodrop), GPL-2.0-only; adapted for NiuDrop.
 //! MiShare BLE discovery beacon for Windows.
 //!
 //! HyperOS 2's MiShare UI discovers PCs through two independent BLE scanners:

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Derived from NekoDrop (https://github.com/zheznanohana/nekodrop), GPL-2.0-only; adapted for NiuDrop.
 //! Xiaomi ShareMe QR protocol. Kept separate from the account-based Lyra stack.
 use serde_json::{json, Value};
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;

@@ -63,17 +63,23 @@ https://niustark.lanzoue.com/b00b64pdwd
 ## 
 ## 许可
 
-本项目采用 **MIT + NO CLAUDE 许可证 1.0（MITNC-1.0）**，完整条款见 [LICENSE](LICENSE)，第三方组件与许可声明见 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)。
+NiuDrop 是 [NekoDrop](https://github.com/zheznanohana/nekodrop) 的衍生作品：主程序 `NiuDrop.exe`、安装器 `NiuDrop-Setup.exe` 及 `crates/niudrop-transfer` 按 **GNU 通用公共许可证第 2 版（GPL-2.0-only）** 发布，完整条文见 [LICENSE](LICENSE)。
 
-- **可以自由使用**：个人与商业用途均可，可复制、修改、合并、发布、分发、再许可和销售，无需另行申请授权；
-- **保留声明**：再分发或衍生作品须保留版权声明、许可声明与第 2 条「NO CLAUDE」排除条款，且不得向被排除方再许可；
-- **排除 Anthropic**：Anthropic, PBC 及其关联方、为其行事的人员，以及其爬虫、训练/评测管线、产品和内部研究模型不获任何授权，并明确保留文本与数据挖掘权利；
-- **按原样提供**：不附任何明示或默示担保。
+NiuDrop 复用了 NekoDrop（GPL-2.0-only）的大量代码与资源，并直接或间接使用了 [anDrop](https://github.com/TakeruF/androp)（GPL-3.0-only）的协议实现。各可执行程序与组件的许可如下：
 
-> 说明：MITNC-1.0 对特定主体作了排除，属于源码可用（source-available）许可，并非 OSI 认可的开源许可，GitHub 会识别为 `Other`。
-> 仓库内 `crates/niudrop-xiaomi`、`crates/niudrop-transfer` 源自 NekoDrop（GPL-2.0-only），`crates/niudrop-huaweishare`、`crates/niudrop-opposhare` 源自 anDrop（GPL-3.0-only），这些独立可执行程序仍按各自 GPL 许可发布。
+- `NiuDrop.exe`、`NiuDrop-Setup.exe`、`crates/niudrop-transfer`：GPL-2.0-only
+- `XiaoMiShare.exe`（`crates/niudrop-xiaomi`）：GPL-2.0-only，源自 NekoDrop
+- `HuaweiShare.exe`（`crates/niudrop-huaweishare`）：GPL-3.0-only，源自 NekoDrop 的华为分享实现，其上游基于 anDrop
+- `OPPOshare.exe`（`crates/niudrop-opposhare`）：GPL-3.0-only，参考并移植自 anDrop
+
+其他许可文本：[LICENSE-GPL-3.0.txt](LICENSE-GPL-3.0.txt)、[LICENSE-APACHE-2.0.txt](LICENSE-APACHE-2.0.txt)、[LICENSE.hyperclix.txt](LICENSE.hyperclix.txt)。
+
+第三方组件、原版权归属、复用文件与修改说明见 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)；本版本对应源码获取方式见 [SOURCE.txt](SOURCE.txt) 或 [v0.3.0 源码](https://github.com/niustark/NiuDrop/tree/v0.3.0)。
+
+NiuDrop 相对上游的主要修改包括：Windows 桌面 GPUI 界面与交互、设备雷达/悬浮窗/托盘、自动检查更新、传输队列、安装器与打包流程等，具体改动见本仓库提交历史与源文件注释。
 
 ## 致谢
 
-- 界面与交互参考 [NekoDrop](https://github.com/zheznanohana/nekodrop)
-- 感谢 Huawei Share / 小米互传 / anDrop（互传联盟协议）相关开源协议实现与社区贡献者
+- [NekoDrop](https://github.com/zheznanohana/nekodrop)：本项目的基础衍生来源，协议实现、图标资源与界面交互均大量参考并复用其 GPL-2.0 代码
+- [anDrop](https://github.com/TakeruF/androp)：华为分享与互传联盟协议实现参考（GPL-3.0）
+- 感谢 Huawei Share / 小米互传 / HyperClix 相关开源协议实现与社区贡献者

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// Derived from anDrop (https://github.com/TakeruF/androp) via NekoDrop, GPL-3.0-only; adapted for NiuDrop.
 //! This PC's RSA-2048 Huawei Share identity. Phones remember it after a
 //! transfer; it is never a credential for a phone.
 use crate::wire::bad;

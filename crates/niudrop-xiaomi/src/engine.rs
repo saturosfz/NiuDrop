@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Derived from NekoDrop (https://github.com/zheznanohana/nekodrop), GPL-2.0-only; adapted for NiuDrop.
 //! ShareMe QR phone-to-PC. Line-delimited send_pk, encrypted send_files2,
 //! and HTTP downloads restricted to the transport peer after approval.
 use super::*;

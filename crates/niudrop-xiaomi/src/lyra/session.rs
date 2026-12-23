@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Derived from NekoDrop (https://github.com/zheznanohana/nekodrop), GPL-2.0-only; adapted for NiuDrop.
 use super::*;
 const NET: &str = "00150323";
 const SHARE: &str = "com.miui.mishare.connectivity:miLyraShareTransfer";

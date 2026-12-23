@@ -1,4 +1,5 @@
-// 仿 NekoDrop 的单行输入框控件（GPUI），摘自 NekoDrop (GPL-2.0) nekodrop-gpui/src/input.rs 并适配
+// SPDX-License-Identifier: GPL-2.0-only
+// Derived from NekoDrop (https://github.com/zheznanohana/nekodrop) nekodrop-gpui/src/input.rs, GPL-2.0-only; adapted for NiuDrop.
 use gpui::{prelude::*, *};
 use std::ops::Range;
 

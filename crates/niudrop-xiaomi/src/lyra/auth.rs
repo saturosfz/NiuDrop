@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Derived from NekoDrop (https://github.com/zheznanohana/nekodrop), GPL-2.0-only; adapted for NiuDrop.
 use super::*;
 use aes_gcm::{aead::Aead, Aes128Gcm, Aes256Gcm, KeyInit};
 use p256::{

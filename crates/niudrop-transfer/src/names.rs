@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Derived from NekoDrop (https://github.com/zheznanohana/nekodrop), GPL-2.0-only; adapted for NiuDrop.
 //! Turning sender-controlled text into one safe file-name component.
 use regex::Regex;
 use std::sync::OnceLock;

@@ -1,27 +1,57 @@
-NiuDrop 第三方组件与许可声明
-================================
+NiuDrop 第三方组件、衍生来源与许可声明
+========================================
 
-NiuDrop 本体（主程序 NiuDrop.exe 与安装器 NiuDrop-Setup.exe）以 MIT + NO CLAUDE 许可证 1.0（MITNC-1.0）发布，完整条文见仓库根目录 LICENSE。
-其中源自 GPL 项目的独立可执行程序不适用 MITNC-1.0：crates/niudrop-transfer、crates/niudrop-xiaomi（XiaoMiShare.exe）按 GPL-2.0-only 发布；
-crates/niudrop-huaweishare（HuaweiShare.exe）、crates/niudrop-opposhare（OPPOshare.exe）按 GPL-3.0-only 发布。
+一、NiuDrop 自身许可
+--------------------
+NiuDrop 主程序 NiuDrop.exe、安装器 NiuDrop-Setup.exe 及其核心传输库 crates/niudrop-transfer 以 GNU General Public License v2.0 only（GPL-2.0-only）发布，完整条文见随附 LICENSE。
 
-NiuDrop 参考并复用了以下开源项目的协议实现与代码：
-移动端不安装 App：小米走系统互传 / 小米分享，华为走华为分享。
+NiuDrop 是 NekoDrop 的衍生作品，复用了 NekoDrop（GPL-2.0-only）的代码与资源，并直接或间接使用了 anDrop（GPL-3.0-only）的协议实现。原始版权归各自上游作者与贡献者所有；NiuDrop 的修改内容见本仓库提交历史及源文件注释。
 
-1. NekoDrop（https://github.com/zheznanohana/nekodrop）
-   许可：GNU 通用公共许可证第 2 版（GPL-2.0）
-   复用内容：nekodrop-plugin-sdk、nekodrop-transfer、nekodrop-xiaomi、nekodrop-huaweishare
-   协议参考：小米澎湃 OS 互联（Lyra）、华为分享
+各可执行程序的许可：
+- NiuDrop.exe（主程序）、NiuDrop-Setup.exe（安装器）、crates/niudrop-transfer：GPL-2.0-only
+- XiaoMiShare.exe（crates/niudrop-xiaomi）：GPL-2.0-only
+- HuaweiShare.exe（crates/niudrop-huaweishare）：GPL-3.0-only
+- OPPOshare.exe（crates/niudrop-opposhare）：GPL-3.0-only
+
+完整许可文本随程序提供：GPL-2.0 见 LICENSE，GPL-3.0 见 LICENSE-GPL-3.0.txt，Apache-2.0 见 LICENSE-APACHE-2.0.txt，MIT 见 LICENSE.hyperclix.txt。对应版本完整源码获取方式见 SOURCE.txt。
+
+二、上游项目与复用范围
+----------------------
+1. NekoDrop
+   仓库：https://github.com/zheznanohana/nekodrop
+   许可：GNU General Public License v2.0 only（GPL-2.0-only）
+   原始版权：归 NekoDrop 作者 zheznanohana 及贡献者所有
+   复用/衍生内容：
+   - crates/niudrop-transfer：源自 nekodrop-transfer（包括 disk.rs、media.rs、paths.rs、progress.rs、store.rs、tests.rs、time.rs 等文件）
+   - crates/niudrop-xiaomi：源自 nekodrop-xiaomi（包括 key.rs、lyra/express.rs、lyra/link.rs 等文件）
+   - crates/niudrop-huaweishare：源自 nekodrop-huaweishare（包括 discovery.rs、handshake.rs、selftest.rs、send.rs、wire.rs 等文件）
+   - src/input.rs：源自 nekodrop-gpui/src/input.rs 的单行输入框控件并适配
+   - src/main.rs 中的设备图标与导航图标 SVG：复刻自 NekoDrop 图标资源
+   - 旧版 nekodrop 数据目录与旧 worker 名称的迁移/清理逻辑
+   修改说明：NiuDrop 对上述代码进行了重命名、界面整合、协议适配、功能修改与缺陷修复；具体修改见本仓库提交历史与源文件注释。上述衍生文件继续按 GPL-2.0-only 发布。
 
 2. anDrop
-   许可：GNU 通用公共许可证第 3 版（GPL-3.0）
-   说明：NekoDrop 的华为分享实现基于 anDrop，NiuDrop 间接复用；
-   NiuDrop 的互传联盟引擎（OPPOshare.exe）亦直接参考并移植自 anDrop。
+   仓库：https://github.com/TakeruF/androp
+   许可：GNU General Public License v3.0 only（GPL-3.0-only）
+   原始版权：归 anDrop 作者 TakeruF 及贡献者所有
+   说明：NekoDrop 的华为分享实现基于 anDrop，NiuDrop 间接复用；NiuDrop 的互传联盟引擎（OPPOshare.exe，crates/niudrop-opposhare）直接参考并移植自 anDrop。GPL-3.0 完整条文见 LICENSE-GPL-3.0.txt。
 
-3. hyperclix 小米互联协议定义（protos/xiaomi）
-   许可：见随附 LICENSE.hyperclix.txt
+3. GPUI 与 GPLv2 链接例外
+   NiuDrop 桌面端使用 GPUI（Apache-2.0，Copyright 2022-2025 Zed Industries, Inc.），并沿用 NekoDrop 就 GPUI 链接给出的 GPLv2 linking exception：
 
-4. Rust 开源依赖（通过 crates.io 获取）
+   As a special exception to the GNU General Public License version 2, the copyright holders of the GPL-2.0-only nekodrop code incorporated into the `nekodrop-gpui` desktop client, including the portions of nekodrop workspace libraries used by that client, give you permission to:
+   - build and link that client, statically or dynamically, with GPUI 0.2.2 and the Apache-2.0-licensed portions of the dependencies identified by name and version in the accompanying inventory; and
+   - copy and distribute the resulting combination in source or object form with those Apache-2.0 portions remaining under their own terms.
+
+   In all other respects, you must comply with GPLv2 for the covered nekodrop code, including its corresponding source obligations, and with all applicable third-party licenses and notices. This exception does not relicense third-party code or extend to unrelated dependencies, drivers, radio backends or separate programs. If you modify the covered code, you may extend this exception to your changes, but are not required to do so.
+
+   中文说明：NekoDrop 权利人允许桌面端及编入其中的 nekodrop 自研代码与 GPUI 及清单所列版本依赖中按 Apache-2.0 授权的部分静态或动态链接，并允许以源码或目标代码形式分发组合成果。这些 Apache-2.0 部分保留原许可。其余 GPLv2 义务及第三方许可与声明要求不变。Apache-2.0 完整条文见 LICENSE-APACHE-2.0.txt。
+
+4. hyperclix 小米互联协议定义（protos/xiaomi）
+   仓库：https://github.com/ZeroFormStudio/HyperClix
+   许可：MIT License，Copyright (c) 2026 linglitel，完整条文见 LICENSE.hyperclix.txt
+
+5. Rust 开源依赖（通过 crates.io 获取）
    - gpui / gpui_platform / gpui_renderer_*（Apache-2.0 / MIT）
    - windows-sys、raw-window-handle（MIT / Apache-2.0）
    - tokio（MIT）
@@ -29,4 +59,14 @@ NiuDrop 参考并复用了以下开源项目的协议实现与代码：
    - aes-gcm 等加密库（MIT / Apache-2.0）
    完整依赖及版本见 Cargo.lock 与各 crate 的许可证文件。
 
-如需查看完整 GPL-2.0 文本，请点击“查看许可证”。
+三、完整许可文本与对应源码
+--------------------------
+随程序提供的许可与声明文件：
+- LICENSE（GPL-2.0 完整条文）
+- LICENSE-GPL-3.0.txt（GPL-3.0 完整条文）
+- LICENSE-APACHE-2.0.txt（Apache-2.0 完整条文）
+- LICENSE.hyperclix.txt（MIT 完整条文）
+- THIRD-PARTY-NOTICES.txt（本文件）
+- SOURCE.txt（对应版本源码获取方式）
+
+对应版本完整源码：https://github.com/niustark/NiuDrop/tree/v0.3.0

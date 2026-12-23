@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Derived from NekoDrop (https://github.com/zheznanohana/nekodrop), GPL-2.0-only; adapted for NiuDrop.
 //! A same-directory staging file. TempPath owns cleanup until publication.
 use crate::{
     names::sanitize_incoming_name,

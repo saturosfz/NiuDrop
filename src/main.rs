@@ -1,4 +1,6 @@
 #![windows_subsystem = "windows"]
+// SPDX-License-Identifier: GPL-2.0-only
+// UI icons and interface portions derived from NekoDrop (https://github.com/zheznanohana/nekodrop), GPL-2.0-only; modified for NiuDrop.
 mod input;
 mod sound;
 mod xiaomi_login;

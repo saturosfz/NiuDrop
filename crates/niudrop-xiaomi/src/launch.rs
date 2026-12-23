@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Derived from NekoDrop (https://github.com/zheznanohana/nekodrop), GPL-2.0-only; adapted for NiuDrop.
 //! NiuDrop 启动参数解析。
 //!
 //! 主程序拉起 worker 时通过命令行传：`--address`（本机 IPv4）、`--prefix`

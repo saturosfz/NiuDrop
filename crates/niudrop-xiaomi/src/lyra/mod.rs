@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Derived from NekoDrop (https://github.com/zheznanohana/nekodrop), GPL-2.0-only; adapted for NiuDrop.
 //! Native HyperConnect transport. Protocol definitions derived from HyperClix (MIT).
 use super::*;
 use base64::{

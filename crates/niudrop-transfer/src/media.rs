@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Derived from NekoDrop (https://github.com/zheznanohana/nekodrop), GPL-2.0-only; adapted for NiuDrop.
 use std::path::Path;
 /// High-level media category for folder routing and UI classification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

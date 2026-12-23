@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Derived from NekoDrop (https://github.com/zheznanohana/nekodrop), GPL-2.0-only; adapted for NiuDrop.
 //! Creating received files without clobbering anything, and marking them as
 //! coming from the Internet zone.
 use super::names::{casefold, numbered, safe_name, split_ext, MAX_NAME_ATTEMPTS};

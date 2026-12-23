@@ -52,6 +52,11 @@ fn main() {
         ("HuaweiShare.exe".into(), payload_dir.join("HuaweiShare.exe")),
         ("OPPOshare.exe".into(), payload_dir.join("OPPOshare.exe")),
         ("LICENSE".into(), repo_root.join("LICENSE")),
+        ("LICENSE-GPL-3.0.txt".into(), repo_root.join("LICENSE-GPL-3.0.txt")),
+        ("LICENSE-APACHE-2.0.txt".into(), repo_root.join("LICENSE-APACHE-2.0.txt")),
+        ("LICENSE.hyperclix.txt".into(), repo_root.join("LICENSE.hyperclix.txt")),
+        ("THIRD-PARTY-NOTICES.txt".into(), repo_root.join("THIRD-PARTY-NOTICES.txt")),
+        ("SOURCE.txt".into(), repo_root.join("SOURCE.txt")),
         ("README.md".into(), repo_root.join("README.md")),
     ];
     // 独立的小卸载程序：先编译 Uninstall 二进制再打包安装器；缺失时安装器退回复制自身。

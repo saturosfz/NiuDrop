@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Legacy nekodrop data/worker migration and cleanup portions adapted from NekoDrop, GPL-2.0-only; modified for NiuDrop.
 use std::ffi::OsStr;
 use std::fs;
 use std::os::windows::ffi::OsStrExt;
@@ -580,6 +582,11 @@ pub fn uninstall(dir: &Path, progress: Progress) -> Result<(), String> {
             "OPPOshare.exe",
             "XiaoMiShare.exe",
             "LICENSE",
+            "LICENSE-GPL-3.0.txt",
+            "LICENSE-APACHE-2.0.txt",
+            "LICENSE.hyperclix.txt",
+            "THIRD-PARTY-NOTICES.txt",
+            "SOURCE.txt",
             "README.md",
             UNINSTALL_EXE,
             LEGACY_UNINSTALL_EXE,

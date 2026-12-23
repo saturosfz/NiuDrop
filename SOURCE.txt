@@ -1,0 +1,20 @@
+NiuDrop v0.3.0 对应源码获取
+===========================
+
+本程序对应源码版本：NiuDrop v0.3.0
+
+源码仓库：https://github.com/niustark/NiuDrop
+版本标签：https://github.com/niustark/NiuDrop/tree/v0.3.0
+源码归档：https://github.com/niustark/NiuDrop/archive/refs/tags/v0.3.0.tar.gz
+
+许可说明：
+- NiuDrop 主程序 NiuDrop.exe、安装器 NiuDrop-Setup.exe 及 crates/niudrop-transfer 按 GNU General Public License v2.0 only（GPL-2.0-only）发布，完整条文见随附 LICENSE。
+- 其他许可文本随本程序一并提供：LICENSE-GPL-3.0.txt、LICENSE-APACHE-2.0.txt、LICENSE.hyperclix.txt。
+- 第三方组件、衍生来源、原始版权归属与修改说明见随附 THIRD-PARTY-NOTICES.txt。
+
+上游开源项目：
+- NekoDrop（GPL-2.0-only）：https://github.com/zheznanohana/nekodrop
+- anDrop（GPL-3.0-only）：https://github.com/TakeruF/androp
+- HyperClix（MIT）：https://github.com/ZeroFormStudio/HyperClix
+
+构建方式：Rust nightly 工具链，在仓库根目录执行 `cargo +nightly build --release -p niudrop -p niudrop-xiaomi -p niudrop-huaweishare -p niudrop-opposhare`，再执行 `cargo +nightly build --release -p niudrop-installer`。依赖版本见仓库 Cargo.lock。

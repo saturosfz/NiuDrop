@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Derived from NekoDrop (https://github.com/zheznanohana/nekodrop), GPL-2.0-only; adapted for NiuDrop.
 use super::*;
 use std::io::{self, Write};
 struct Output(std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>);
