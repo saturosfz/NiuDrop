@@ -54,7 +54,7 @@ pub(crate) fn rail_item(id: (&'static str, usize), svg_data: &'static str, activ
 
 pub(crate) fn chip_button_icon(id: (&'static str, usize), data: &'static str, text: &str) -> gpui::Stateful<gpui::Div> {
     div()
-        .id(("chip", id.1))
+        .id(id)
         .h(px(30.))
         .px(px(10.))
         .flex()
@@ -73,7 +73,7 @@ pub(crate) fn chip_button_icon(id: (&'static str, usize), data: &'static str, te
 
 pub(crate) fn chip_button(id: (&'static str, usize), text: &str) -> gpui::Stateful<gpui::Div> {
     div()
-        .id(("chip", id.1))
+        .id(id)
         .h(px(30.))
         .px(px(12.))
         .flex()
@@ -156,9 +156,9 @@ pub(crate) fn open_url(url: &str) {
 const LICENSE_TEXT: &str = include_str!("../LICENSE");
 const THIRD_PARTY_TEXT: &str = include_str!("../THIRD-PARTY-NOTICES.txt");
 
-/// 把许可文本写到配置目录（程序目录）并用记事本打开
+/// 把许可文本写到可写数据目录并用记事本打开
 pub(crate) fn show_license_file(name: &str, content: &str, notice: &mut String) {
-    let dir = config_dir();
+    let dir = data_dir();
     let _ = std::fs::create_dir_all(&dir);
     let path = dir.join(name);
     match std::fs::write(&path, content) {
