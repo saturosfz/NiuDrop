@@ -42,6 +42,3 @@ fn main() {
         Err(e) => println!("cargo:warning=windres not found: {e}"),
     }
 }
-fn main() {
-
-}
