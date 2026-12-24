@@ -8,18 +8,13 @@ fn main() {
         return;
     }
 
-    let manifest = std::path::PathBuf::from(
-        std::env::var("CARGO_MANIFEST_DIR").unwrap()
-    ).join("windows-app.manifest");
-
-    println!("cargo:rerun-if-changed={}", manifest.display());
+    // 只用链接器生成清单，并用 MANIFESTDEPENDENCY 声明 Common-Controls 6.0
     println!("cargo:rustc-link-arg=/MANIFEST:EMBED");
-    println!("cargo:rustc-link-arg=/MANIFESTINPUT:{}", manifest.display());
+    println!("cargo:rustc-link-arg=/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'");
 
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let obj = out.join("app_icon.o");
 
-    // 优先找真实的 mingw windres；PATH 里的封装器可能在工具链搬家后失效
     let windres = std::env::var_os("NIU_WINDRES")
         .map(std::path::PathBuf::from)
         .or_else(|| {
