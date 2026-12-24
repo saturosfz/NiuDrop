@@ -3,7 +3,11 @@ fn main() {
     println!("cargo:rerun-if-changed=assets/niu.ico");
     println!("cargo:rerun-if-changed=assets/niu_tray.ico");
     println!("cargo:rerun-if-changed=assets/niu_tray_update.ico");
-    
+
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
+
     let manifest = std::path::PathBuf::from(
         std::env::var("CARGO_MANIFEST_DIR").unwrap()
     ).join("windows-app.manifest");
@@ -11,12 +15,10 @@ fn main() {
     println!("cargo:rerun-if-changed={}", manifest.display());
     println!("cargo:rustc-link-arg=/MANIFEST:EMBED");
     println!("cargo:rustc-link-arg=/MANIFESTINPUT:{}", manifest.display());
-    
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
-        return;
-    }
+
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let obj = out.join("app_icon.o");
+
     // 优先找真实的 mingw windres；PATH 里的封装器可能在工具链搬家后失效
     let windres = std::env::var_os("NIU_WINDRES")
         .map(std::path::PathBuf::from)
@@ -30,10 +32,12 @@ fn main() {
             .find(|p| p.exists())
         })
         .unwrap_or_else(|| std::path::PathBuf::from("windres"));
+
     let status = std::process::Command::new(&windres)
         .args(["assets/app.rc", "-O", "coff", "-o"])
         .arg(&obj)
         .status();
+
     match status {
         Ok(st) if st.success() => {
             println!("cargo:rustc-link-arg={}", obj.display());
